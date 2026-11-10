@@ -44,7 +44,8 @@ binary during build time from the directories under
 ### Retained Go crypto targets
 
 Use the opt-in `scan --detect-go-crypto` detector to report retained functions
-matching a small TOML target list. See [configuration and limitations](docs/go-crypto-targets.md).
+and baked-in GODEBUG values matching a small TOML target list. See
+[configuration and limitations](docs/go-crypto-targets.md).
 
 ### Scan an OpenShift release payload
 

@@ -23,6 +23,24 @@ type Function struct {
 // ReadFunctions extracts available identities without interpreting crypto policy.
 // A nil slice with no error means the file is not a supported Go executable.
 func ReadFunctions(path string) ([]Function, error) {
+	bin, err := ReadBinary(path)
+	if err != nil || bin == nil {
+		return nil, err
+	}
+	return bin.Functions, nil
+}
+
+// Binary is a parsed Go executable: its retained function identities together
+// with the build metadata needed to classify them.
+type Binary struct {
+	Functions []Function
+	BuildInfo *buildinfo.BuildInfo
+}
+
+// ReadBinary extracts available identities and build metadata without
+// interpreting crypto policy. A nil Binary with no error means the file is
+// not a supported Go executable.
+func ReadBinary(path string) (*Binary, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -69,7 +87,7 @@ func ReadFunctions(path string) ([]Function, error) {
 		functions = append(functions, Function{Package: fn.PackageName(), Symbol: fn.Name})
 	}
 	sort.Slice(functions, func(i, j int) bool { return functions[i].Symbol < functions[j].Symbol })
-	return functions, nil
+	return &Binary{Functions: functions, BuildInfo: bi}, nil
 }
 
 func readFunctionTable(path string, bi *buildinfo.BuildInfo) (table *gosym.Table, err error) {

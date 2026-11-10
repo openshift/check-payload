@@ -38,3 +38,49 @@ reference = "ticket"
 		t.Fatal("empty config must not enable targets")
 	}
 }
+
+func TestGoCryptoConfigLens(t *testing.T) {
+	cfg := decode(t, `
+[[go_crypto_targets]]
+lens = "pqc"
+godebug = "tlssecpmlkem"
+disallow = "0"
+reason = "ML-KEM hybrid key exchange groups are excluded"
+reference = "OCPSTRAT-3446"
+`)
+	if len(cfg.GoCryptoTargets) != 1 {
+		t.Fatal("target configuration lost")
+	}
+	target := cfg.GoCryptoTargets[0]
+	if target.Lens != "pqc" || target.Godebug != "tlssecpmlkem" || target.Disallow != "0" {
+		t.Fatalf("pqc lens fields lost: %+v", target)
+	}
+	if err, _ := cfg.Validate(); err != nil {
+		t.Fatalf("valid pqc target rejected: %v", err)
+	}
+	for _, target := range []types.GoCryptoTarget{
+		// Lens is optional and defaults to fips.
+		{Package: "example.org/primitive", Reason: "review"},
+		{Lens: "fips", Package: "example.org/primitive", Reason: "review"},
+	} {
+		cfg.GoCryptoTargets = []types.GoCryptoTarget{target}
+		if err, _ := cfg.Validate(); err != nil {
+			t.Fatalf("valid fips target rejected: %+v: %v", target, err)
+		}
+	}
+	for _, target := range []types.GoCryptoTarget{
+		{Lens: "pqc", Godebug: "tlssecpmlkem", Disallow: "0"},
+		{Lens: "pqc", Godebug: "tlssecpmlkem", Reason: "review"},
+		{Lens: "pqc", Disallow: "0", Reason: "review"},
+		{Lens: "pqc", Godebug: "tlssecpmlkem", Disallow: "0", Reason: "review", Package: "example.org/primitive"},
+		{Lens: "pqc", Godebug: "tlssecpmlkem", Disallow: "0", Reason: "review", Symbol: "example.org/primitive.Key"},
+		{Lens: "fips", Package: "example.org/primitive", Reason: "review", Godebug: "tlssecpmlkem"},
+		{Lens: "fips", Package: "example.org/primitive", Reason: "review", Disallow: "0"},
+		{Lens: "both", Package: "example.org/primitive", Reason: "review"},
+	} {
+		cfg.GoCryptoTargets = []types.GoCryptoTarget{target}
+		if err, _ := cfg.Validate(); err == nil {
+			t.Fatalf("invalid lens target accepted: %+v", target)
+		}
+	}
+}

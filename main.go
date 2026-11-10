@@ -167,7 +167,7 @@ func main() {
 	scanCmd.PersistentFlags().StringSliceVar(&filterDirs, "filter-dirs", nil, "")
 	scanCmd.PersistentFlags().StringSliceVar(&filterImages, "filter-images", nil, "")
 	scanCmd.PersistentFlags().StringSliceVar(&components, "components", nil, "Filter scans by component. Payload scans support a list of components. Local scans support at most one component, which is intended to match the local unpacked image.")
-	scanCmd.PersistentFlags().BoolVar(&detectGoCrypto, "detect-go-crypto", false, "report retained Go functions matching configured crypto targets")
+	scanCmd.PersistentFlags().BoolVar(&detectGoCrypto, "detect-go-crypto", false, "report retained Go functions and baked-in GODEBUG values matching configured crypto targets")
 	scanCmd.PersistentFlags().BoolVar(&failOnWarnings, "fail-on-warnings", false, "fail on warnings")
 	scanCmd.PersistentFlags().BoolVar(&insecurePull, "insecure-pull", false, "use insecure pull")
 	scanCmd.PersistentFlags().IntVar(&limit, "limit", -1, "limit the number of pods scanned")

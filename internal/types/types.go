@@ -185,11 +185,15 @@ func (ve *ValidationError) IsWarning() bool {
 	return ve.Level == Warning
 }
 
-// GoCryptoTarget selects an exact Go package and optionally an exact full symbol.
-// Reason and Reference explain why a retained function warrants human review.
+// GoCryptoTarget selects retained Go functions (FIPS lens) or a baked-in
+// GODEBUG value (PQC lens). Reason and Reference explain why a match
+// warrants human review.
 type GoCryptoTarget struct {
 	Package   string `json:"package" toml:"package"`
 	Symbol    string `json:"symbol,omitempty" toml:"symbol"`
+	Lens      string `json:"lens,omitempty" toml:"lens"`
+	Godebug   string `json:"godebug,omitempty" toml:"godebug"`
+	Disallow  string `json:"disallow,omitempty" toml:"disallow"`
 	Reason    string `json:"reason" toml:"reason"`
 	Reference string `json:"reference,omitempty" toml:"reference"`
 }

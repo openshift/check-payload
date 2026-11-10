@@ -20,11 +20,26 @@ func (c *ConfigFile) Validate() (err, warn error) {
 
 	validateFIPSCertifiedModules(&err, c.FIPSCertifiedModules)
 	for i, target := range c.GoCryptoTargets {
-		if target.Package == "" || target.Reason == "" || strings.ContainsAny(target.Package, "*?[] ") || strings.HasPrefix(target.Package, "vendor/") {
-			multierr.AppendInto(&err, fmt.Errorf("go_crypto_targets[%d] requires an exact unvendored package and a reason", i))
-		}
-		if target.Symbol != "" && !strings.HasPrefix(target.Symbol, target.Package+".") {
-			multierr.AppendInto(&err, fmt.Errorf("go_crypto_targets[%d] symbol must belong to its package", i))
+		switch target.Lens {
+		case "", "fips":
+			if target.Package == "" || target.Reason == "" || strings.ContainsAny(target.Package, "*?[] ") || strings.HasPrefix(target.Package, "vendor/") {
+				multierr.AppendInto(&err, fmt.Errorf("go_crypto_targets[%d] requires an exact unvendored package and a reason", i))
+			}
+			if target.Symbol != "" && !strings.HasPrefix(target.Symbol, target.Package+".") {
+				multierr.AppendInto(&err, fmt.Errorf("go_crypto_targets[%d] symbol must belong to its package", i))
+			}
+			if target.Godebug != "" || target.Disallow != "" {
+				multierr.AppendInto(&err, fmt.Errorf("go_crypto_targets[%d] fips lens selects functions; godebug and disallow are not valid here", i))
+			}
+		case "pqc":
+			if target.Godebug == "" || target.Disallow == "" || target.Reason == "" {
+				multierr.AppendInto(&err, fmt.Errorf("go_crypto_targets[%d] pqc lens requires godebug, disallow and reason", i))
+			}
+			if target.Package != "" || target.Symbol != "" {
+				multierr.AppendInto(&err, fmt.Errorf("go_crypto_targets[%d] pqc lens selects GODEBUG values; package and symbol are not valid here", i))
+			}
+		default:
+			multierr.AppendInto(&err, fmt.Errorf("go_crypto_targets[%d] lens must be fips or pqc", i))
 		}
 	}
 
