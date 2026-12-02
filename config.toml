@@ -298,6 +298,92 @@ files = [
   "/checode-linux-libc/ubi9/node_modules/@vscode/ripgrep-universal/bin/linux-s390x/rg",
 ]
 
+# @github/copilot-sdk-<platform> — the Copilot SDK platform package that
+# Dev Spaces 3.32+ (VS Code 1.143) bundles for its agent host. Ships two
+# statically linked Rust search tools; neither performs cryptographic
+# operations.
+#
+# ripgrep — a separate CI build of BurntSushi/ripgrep from the excepted
+# @vscode/ripgrep-universal one (GitHub build agent paths embedded; SHA-256
+# differs), inspected independently: zero references to OpenSSL, libcrypto,
+# FIPS APIs or any cipher/TLS primitives — the only hits are the same two
+# false-positive classes as above (Unicode script/property table tokens and
+# Rust thread-local-storage strings).
+#
+# tgrep — tgrep-cli, a trigram-index search server (per-repo indexed search
+# for Copilot SDK sessions). Zero crypto markers of any kind. It links
+# blake3, used solely for content
+# fingerprinting of indexed files (index build/stale-check bookkeeping) —
+# not for encryption, TLS, key agreement, or any data-protection function,
+# and blake3 is not on the rust_denied_crypto list.
+#
+# Binaries inspected from the npm tarballs
+# @github/copilot-sdk-{linux-x64,linux-arm64}@1.0.23-preview.5; byte-identity
+# with the shipped image verified via sha256. No s390x/ppc64le packages
+# exist, so only x64/arm64 paths are listed.
+#
+# The linux-arm64 npm package bundles BOTH the arm64 and the x64 builds of
+# each tool (its x64 copies are byte-identical to the linux-x64 package's,
+# verified via sha256), so arm64 images carry both architecture
+# subdirectories under the copilot-sdk-linux-arm64 prefix; the paths below
+# cover them all. Found by scanning the arm64 image variant — every earlier
+# scan of these images was amd64-only.
+# -----------------------------------------------------------------------------
+[[payload.devspaces-code-rhel9-container.ignore]]
+error = "ErrNotDynLinked"
+files = [
+  "/checode-linux-libc/ubi8/node_modules/@github/copilot-sdk-linux-x64/ripgrep/bin/linux-x64/rg",
+  "/checode-linux-libc/ubi9/node_modules/@github/copilot-sdk-linux-x64/ripgrep/bin/linux-x64/rg",
+  "/checode-linux-libc/ubi8/node_modules/@github/copilot-sdk-linux-arm64/ripgrep/bin/linux-arm64/rg",
+  "/checode-linux-libc/ubi9/node_modules/@github/copilot-sdk-linux-arm64/ripgrep/bin/linux-arm64/rg",
+  "/checode-linux-libc/ubi8/node_modules/@github/copilot-sdk-linux-arm64/ripgrep/bin/linux-x64/rg",
+  "/checode-linux-libc/ubi9/node_modules/@github/copilot-sdk-linux-arm64/ripgrep/bin/linux-x64/rg",
+  "/checode-linux-libc/ubi8/node_modules/@github/copilot-sdk-linux-x64/tgrep/bin/linux-x64/tgrep",
+  "/checode-linux-libc/ubi9/node_modules/@github/copilot-sdk-linux-x64/tgrep/bin/linux-x64/tgrep",
+  "/checode-linux-libc/ubi8/node_modules/@github/copilot-sdk-linux-arm64/tgrep/bin/linux-arm64/tgrep",
+  "/checode-linux-libc/ubi9/node_modules/@github/copilot-sdk-linux-arm64/tgrep/bin/linux-arm64/tgrep",
+  "/checode-linux-libc/ubi8/node_modules/@github/copilot-sdk-linux-arm64/tgrep/bin/linux-x64/tgrep",
+  "/checode-linux-libc/ubi9/node_modules/@github/copilot-sdk-linux-arm64/tgrep/bin/linux-x64/tgrep",
+]
+
+# @github/copilot-<platform> — the platform package of the built-in Copilot
+# extension (a different, older tgrep build than the SDK package above:
+# tgrep-cli 0.1.21 from @github/copilot-<platform>@1.0.73 vs 1.0.11 from
+# @github/copilot-sdk-<platform>@1.0.23-preview.5, different SHA-256 —
+# inspected independently). The extension's postinstall copies its tgrep
+# into two locations, the sdk/ directory and the top level of the base
+# @github/copilot package; both copies are byte-identical to the platform
+# package binary. Statically linked Rust; performs no cryptographic
+# operations: zero references to OpenSSL, libcrypto, FIPS APIs or any
+# cipher/TLS primitives, and unlike the SDK's 1.0.11 build it links no
+# blake3 — the embedded cargo inventory is search/infra crates only, none
+# on the rust_denied_crypto list. The only marker hits are the same
+# false-positive classes as above (Unicode script/property table tokens and
+# Rust thread-local-storage strings).
+#
+# Binaries inspected from the npm tarballs
+# @github/copilot-{linux-x64,linux-arm64}@1.0.73; tarball provenance verified
+# via sha512 against the npm registry and the VS Code 1.143 package lockfile,
+# and the darwin-arm64 build of the same source runs as tgrep 0.1.21. Paths
+# per the Dev Spaces 3.30 image scan (linux-x64) and by analogy for
+# linux-arm64; on arm64 images both architecture subdirectories are present
+# (the arm64 package bundles both builds, byte-identical to the x64 package
+# ones). No s390x/ppc64le packages exist, so only x64/arm64 paths are
+# listed.
+# -----------------------------------------------------------------------------
+[[payload.devspaces-code-rhel9-container.ignore]]
+error = "ErrNotDynLinked"
+files = [
+  "/checode-linux-libc/ubi8/extensions/copilot/node_modules/@github/copilot/sdk/tgrep/bin/linux-x64/tgrep",
+  "/checode-linux-libc/ubi9/extensions/copilot/node_modules/@github/copilot/sdk/tgrep/bin/linux-x64/tgrep",
+  "/checode-linux-libc/ubi8/extensions/copilot/node_modules/@github/copilot/sdk/tgrep/bin/linux-arm64/tgrep",
+  "/checode-linux-libc/ubi9/extensions/copilot/node_modules/@github/copilot/sdk/tgrep/bin/linux-arm64/tgrep",
+  "/checode-linux-libc/ubi8/extensions/copilot/node_modules/@github/copilot/tgrep/bin/linux-x64/tgrep",
+  "/checode-linux-libc/ubi9/extensions/copilot/node_modules/@github/copilot/tgrep/bin/linux-x64/tgrep",
+  "/checode-linux-libc/ubi8/extensions/copilot/node_modules/@github/copilot/tgrep/bin/linux-arm64/tgrep",
+  "/checode-linux-libc/ubi9/extensions/copilot/node_modules/@github/copilot/tgrep/bin/linux-arm64/tgrep",
+]
+
 # -----------------------------------------------------------------------------
 # Open Data Hub (ODH) / RHOAI payloads: odh-workbench-* and odh-pipeline-runtime-*
 #
