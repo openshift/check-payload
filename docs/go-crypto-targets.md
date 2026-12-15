@@ -81,47 +81,37 @@ hybrid key exchange groups and `tlsmlkem` gates X25519MLKEM768. Modules with a
 excluded groups cannot be re-added through API preferences. Remediation is a
 `//go:debug` directive or a newer `go` directive, then rebuilding.
 
-## Classification: component-owned versus toolchain-provided
+## Scope: standard-library vendored crypto is excluded
 
-The Go toolchain vendors a small set of golang.org/x packages under
-`GOROOT/src/vendor` and compiles them with a `vendor/` path prefix. Any binary
-that links the standard library's `crypto/tls` retains
-`vendor/golang.org/x/crypto/chacha20poly1305`, for example, no matter what the
-component itself imports.
+The detector omits known `golang.org/x/crypto` packages compiled under the
+standard library's `vendor/` namespace when module build information establishes
+module mode. These are the toolchain's GOROOT copy, including when the application
+also depends on x/crypto. Application dependencies use canonical, unprefixed
+package paths in module mode, even with `-mod=vendor`; those matches remain
+reportable. Both copies in the same binary are handled independently.
 
-The detector distinguishes those matches. A vendor-prefixed match is labeled
-`(toolchain stdlib-vendored)` and reported in a separate
-`(toolchain-provided)` segment when all of the following hold:
+The package list is pinned to the [Go vendor manifest at 9c70d511](https://github.com/golang/go/blob/9c70d511c4cf22ce4f4048d6c9f247f9074b3c87/src/vendor/modules.txt#L3-L9):
+`chacha20`, `chacha20poly1305`, `cryptobyte`, `cryptobyte/asn1`, `hkdf`,
+`internal/alias`, and `internal/poly1305`. Unknown packages remain reportable.
 
-- the binary has module build information (module-mode build),
-- the module graph does not require `golang.org/x/crypto`, and
-- every vendor-prefixed package in the binary belongs to the toolchain's
-  vendor set.
+GOPATH-mode binaries and binaries without sufficient module metadata retain
+vendor-prefixed matches because their origin is ambiguous. Exclusion does not
+apply to unprefixed application packages, nor to PQC-lens GODEBUG findings.
 
-Otherwise matches are component-owned and reported as `(requires review)`,
-together with any PQC-lens finding. Both classes are visible warning rows; the
-label only attributes the code, it never suppresses a finding. The distinction
-matters because the runtime guard for stdlib-vendored code (for example the
-`fips140` mode of `crypto/tls`) is owned by the toolchain and can regress
-independently of any component.
-
-The classification is deliberately conservative:
-
-- GOPATH-mode builds also compile component-vendored dependencies with a
-  `vendor/` prefix, and those binaries lack module metadata, so they are never
-  classified as toolchain-provided.
-- A binary whose module graph includes `golang.org/x/crypto` keeps its
-  vendor-prefixed matches component-owned; such a binary already reports its
-  unprefixed x/crypto functions when it links them.
+This is an inventory scope decision, independent of FIPS mode and runtime
+reachability. It does not assert that all toolchain crypto paths are approved or
+unreachable; for example, ECH/HPKE needs separate contextual analysis. Existing
+FIPS build/module validation remains independent.
 
 ## Results and coverage
 
 Matches appear as ordinary scanner warning rows with binary path, image/tag,
 component, retained symbol (or GODEBUG key) and configured
-explanation/reference. A row is either component-owned evidence marked
-`go crypto target evidence (requires review)` or toolchain-attributed evidence
-marked `go crypto target evidence (toolchain-provided)`; one row is emitted per
-binary, with multiple findings joined in the message. Successfully
+explanation/reference. Evidence is marked
+`go crypto target evidence (requires review)`; one warning row is emitted per
+binary, with multiple findings joined in the message. Excluded stdlib-vendored
+functions contribute neither findings nor warnings, including with
+`--fail-on-warnings`. Successfully
 parsed Go executables with no matches get a success row. Failures to read Go
 metadata are warnings describing incomplete detection. Unrelated files are
 skipped. Detection is independent of FIPS build validation, so it still reports

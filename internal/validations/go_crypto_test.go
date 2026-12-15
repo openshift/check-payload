@@ -15,8 +15,8 @@ import (
 
 // moduleBuildInfo builds module metadata the way the toolchain records it for
 // module-mode builds: a main module path plus its dependency list.
-func moduleBuildInfo(main string, deps ...string) *buildinfo.BuildInfo {
-	bi := &buildinfo.BuildInfo{Main: debug.Module{Path: main}}
+func moduleBuildInfo(deps ...string) *buildinfo.BuildInfo {
+	bi := &buildinfo.BuildInfo{Main: debug.Module{Path: "example.com/tool"}}
 	for _, dep := range deps {
 		bi.Deps = append(bi.Deps, &debug.Module{Path: dep})
 	}
@@ -32,66 +32,57 @@ func TestMatchGoCryptoTargets(t *testing.T) {
 		{Package: "other/vendor/example.org/primitive", Symbol: "other/vendor/example.org/primitive.Key"},
 	}}
 	target := types.GoCryptoTarget{Package: "example.org/primitive", Symbol: "example.org/primitive.Key", Reason: "review use", Reference: "ticket"}
-	component, toolchain := MatchGoCryptoTargets(bin, []types.GoCryptoTarget{target})
+	component := MatchGoCryptoTargets(bin, []types.GoCryptoTarget{target})
 	if len(component) != 2 || !strings.Contains(component[1], "vendor/example.org/primitive.Key") || !strings.Contains(component[0], "review use (ticket)") {
 		t.Fatalf("exact matching/vendor identity/explanation: %+v", component)
 	}
-	if len(toolchain) != 0 {
-		t.Fatalf("without module build information nothing is toolchain-provided: %+v", toolchain)
-	}
 	target.Symbol = ""
-	component, _ = MatchGoCryptoTargets(bin, []types.GoCryptoTarget{target})
+	component = MatchGoCryptoTargets(bin, []types.GoCryptoTarget{target})
 	if len(component) != 3 {
 		t.Fatalf("package selector should match only exact package: %+v", component)
 	}
-	if component, _ := MatchGoCryptoTargets(bin, nil); len(component) != 0 {
+	if component := MatchGoCryptoTargets(bin, nil); len(component) != 0 {
 		t.Fatalf("no targets: %+v", component)
 	}
 	pqc := types.GoCryptoTarget{Lens: "pqc", Godebug: "tlssecpmlkem", Disallow: "0", Reason: "review use"}
-	component, toolchain = MatchGoCryptoTargets(bin, []types.GoCryptoTarget{pqc, target})
-	if len(component) != 3 || len(toolchain) != 0 {
-		t.Fatalf("pqc lens must not select functions: %+v %+v", component, toolchain)
+	component = MatchGoCryptoTargets(bin, []types.GoCryptoTarget{pqc, target})
+	if len(component) != 3 {
+		t.Fatalf("pqc lens must not select functions: %+v", component)
 	}
 }
 
-func TestMatchGoCryptoTargetsToolchainProvided(t *testing.T) {
-	vendored := []golang.Function{
-		{Package: "crypto/tls", Symbol: "crypto/tls.Dial"},
-		{Package: "vendor/golang.org/x/crypto/chacha20poly1305", Symbol: "vendor/golang.org/x/crypto/chacha20poly1305.New"},
+func TestMatchGoCryptoTargetsStdlibExclusion(t *testing.T) {
+	const pkg = "golang.org/x/crypto/chacha20poly1305"
+	vendored := golang.Function{Package: "vendor/" + pkg, Symbol: "vendor/" + pkg + ".New"}
+	application := golang.Function{Package: pkg, Symbol: pkg + ".New"}
+	target := types.GoCryptoTarget{Package: pkg, Reason: "review use", Reference: "DPTP-5284"}
+	cases := []struct {
+		name string
+		bin  *golang.Binary
+		want int
+	}{
+		{"nil binary", nil, 0},
+		{"stdlib only", &golang.Binary{Functions: []golang.Function{vendored}, BuildInfo: moduleBuildInfo()}, 0},
+		{"stdlib with x/crypto dependency", &golang.Binary{Functions: []golang.Function{vendored}, BuildInfo: moduleBuildInfo("golang.org/x/crypto")}, 0},
+		{"application copy", &golang.Binary{Functions: []golang.Function{application}, BuildInfo: moduleBuildInfo("golang.org/x/crypto")}, 1},
+		{"mixed copies", &golang.Binary{Functions: []golang.Function{vendored, application}, BuildInfo: moduleBuildInfo("golang.org/x/crypto")}, 1},
+		{"no metadata", &golang.Binary{Functions: []golang.Function{vendored}}, 1},
+		{"GOPATH metadata", &golang.Binary{Functions: []golang.Function{vendored}, BuildInfo: &buildinfo.BuildInfo{}}, 1},
 	}
-	target := types.GoCryptoTarget{Package: "golang.org/x/crypto/chacha20poly1305", Reason: "not FIPS validated", Reference: "DPTP-5284"}
-
-	toolchain := &golang.Binary{Functions: vendored, BuildInfo: moduleBuildInfo("example.com/tlstool")}
-	component, toolchainFindings := MatchGoCryptoTargets(toolchain, []types.GoCryptoTarget{target})
-	if len(component) != 0 || len(toolchainFindings) != 1 {
-		t.Fatalf("stdlib-vendored match must be toolchain-provided: %+v %+v", component, toolchainFindings)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			matches := MatchGoCryptoTargets(tc.bin, []types.GoCryptoTarget{target})
+			if len(matches) != tc.want {
+				t.Fatalf("matches = %+v, want %d", matches, tc.want)
+			}
+			if tc.name == "mixed copies" && (strings.Contains(matches[0], "vendor/") || !strings.Contains(matches[0], "review use (DPTP-5284)")) {
+				t.Fatalf("application copy must remain reportable with its explanation: %+v", matches)
+			}
+		})
 	}
-	if !strings.Contains(toolchainFindings[0], "toolchain stdlib-vendored") || !strings.Contains(toolchainFindings[0], "DPTP-5284") {
-		t.Fatalf("toolchain finding must be labeled and explained: %s", toolchainFindings[0])
-	}
-
-	// A component that requires x/crypto itself can contribute the package,
-	// so its vendor-prefixed matches stay component-owned.
-	inGraph := &golang.Binary{Functions: vendored, BuildInfo: moduleBuildInfo("example.com/tlstool", "golang.org/x/crypto")}
-	component, toolchainFindings = MatchGoCryptoTargets(inGraph, []types.GoCryptoTarget{target})
-	if len(component) != 1 || len(toolchainFindings) != 0 {
-		t.Fatalf("x/crypto in the module graph keeps matches component-owned: %+v %+v", component, toolchainFindings)
-	}
-
-	// An unknown vendor/-prefixed package is a component vendor tree, not
-	// the toolchain's GOROOT vendor tree.
-	unknown := &golang.Binary{
-		Functions: []golang.Function{{Package: "vendor/example.org/primitive", Symbol: "vendor/example.org/primitive.Key"}},
-		BuildInfo: moduleBuildInfo("example.com/tool"),
-	}
-	primitive := types.GoCryptoTarget{Package: "example.org/primitive", Reason: "review use"}
-	component, toolchainFindings = MatchGoCryptoTargets(unknown, []types.GoCryptoTarget{primitive})
-	if len(component) != 1 || len(toolchainFindings) != 0 {
-		t.Fatalf("component vendor tree must not be toolchain-provided: %+v %+v", component, toolchainFindings)
-	}
-
-	if component, toolchain := MatchGoCryptoTargets(nil, []types.GoCryptoTarget{target}); component != nil || toolchain != nil {
-		t.Fatalf("nil binary: %+v %+v", component, toolchain)
+	unknown := &golang.Binary{Functions: []golang.Function{{Package: "vendor/example.org/primitive", Symbol: "vendor/example.org/primitive.Key"}}, BuildInfo: moduleBuildInfo()}
+	if matches := MatchGoCryptoTargets(unknown, []types.GoCryptoTarget{{Package: "example.org/primitive", Reason: "review use"}}); len(matches) != 1 {
+		t.Fatalf("unknown vendor package must remain reportable: %+v", matches)
 	}
 }
 
@@ -184,30 +175,75 @@ func buildGoFixture(t *testing.T, goDirective, main string) string {
 	return dir
 }
 
-// A binary whose module graph has no golang.org/x/crypto gets its
-// vendor/-prefixed matches from the toolchain's GOROOT vendor tree: linking
-// crypto/tls retains vendor/golang.org/x/crypto/chacha20poly1305. Those
-// matches must be reported as toolchain-provided, not as review evidence,
-// and a go1.26 module must not trip the pqc lens.
+// A real module-mode TLS binary retains the toolchain's crypto copy. Excluding
+// it must produce success rather than a warning (including with fail-on-warnings).
 func TestScanGoCryptoTargetsStdlibVendored(t *testing.T) {
 	dir := buildGoFixture(t, "1.26.0", "package main\nimport (\"crypto/tls\"; \"fmt\")\nfunc main() { fmt.Println(len(tls.CipherSuites())) }\n")
 	targets := []types.GoCryptoTarget{
-		{Package: "golang.org/x/crypto/chacha20poly1305", Reason: "chacha20poly1305 is not FIPS validated", Reference: "DPTP-5284"},
-		{Lens: "pqc", Godebug: "tlssecpmlkem", Disallow: "0", Reason: "ML-KEM hybrid key exchange groups are excluded", Reference: "OCPSTRAT-3446"},
+		{Package: "golang.org/x/crypto/chacha20poly1305", Reason: "review use", Reference: "DPTP-5284"},
+	}
+	bin, err := golang.ReadBinary(filepath.Join(dir, "tool"))
+	if err != nil || bin == nil {
+		t.Fatalf("read TLS fixture: %+v, %v", bin, err)
+	}
+	found := false
+	for _, fn := range bin.Functions {
+		if fn.Package == "vendor/golang.org/x/crypto/chacha20poly1305" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("TLS fixture must actually retain stdlib-vendored crypto")
 	}
 	res := ScanGoCryptoTargets(dir, "/tool", targets)
-	if res == nil {
-		t.Fatal("expected a result for a Go executable")
+	if res == nil || !res.IsSuccess() {
+		t.Fatalf("stdlib-only targets must not emit a warning: %+v", res)
 	}
-	if !res.IsLevel(types.Warning) {
-		t.Fatalf("matches are warnings, got %+v", res)
+}
+
+// Module vendoring preserves application import paths while TLS uses GOROOT's
+// vendor/ path, so an actual mixed binary must report only the application copy.
+func TestScanGoCryptoTargetsMixedCopies(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"go.mod": "module example.com/mixed\n\ngo 1.26.0\n\nrequire golang.org/x/crypto v0.60.0\n",
+		"main.go": `package main
+import (
+ "crypto/tls"
+ "fmt"
+ "golang.org/x/crypto/chacha20poly1305"
+)
+func main() { fmt.Println(len(tls.CipherSuites()), chacha20poly1305.Probe()) }
+`,
+		"vendor/modules.txt": "# golang.org/x/crypto v0.60.0\n## explicit; go 1.26.0\ngolang.org/x/crypto/chacha20poly1305\n",
+		"vendor/golang.org/x/crypto/chacha20poly1305/probe.go": `package chacha20poly1305
+//go:noinline
+func Probe() int { return 1 }
+`,
+	}
+	for name, content := range files {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("go", "build", "-mod=vendor", "-o", filepath.Join(dir, "tool"), ".")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOFLAGS=", "GOWORK=off")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build mixed fixture: %v\n%s", err, output)
+	}
+	targets := []types.GoCryptoTarget{{Package: "golang.org/x/crypto/chacha20poly1305", Reason: "review use"}}
+	res := ScanGoCryptoTargets(dir, "/tool", targets)
+	if res == nil || !res.IsLevel(types.Warning) {
+		t.Fatalf("application copy must remain a warning: %+v", res)
 	}
 	msg := res.Error.Error.Error()
-	if !strings.Contains(msg, "(toolchain-provided)") || !strings.Contains(msg, "toolchain stdlib-vendored") {
-		t.Fatalf("toolchain-provided classification missing: %s", msg)
-	}
-	if strings.Contains(msg, "(requires review)") {
-		t.Fatalf("a go1.26 fixture must not trip the pqc lens: %s", msg)
+	if !strings.Contains(msg, "golang.org/x/crypto/chacha20poly1305.Probe") || strings.Contains(msg, "vendor/") {
+		t.Fatalf("mixed binary must report only the application copy: %s", msg)
 	}
 }
 

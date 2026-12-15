@@ -12,16 +12,17 @@ import (
 )
 
 // MatchGoCryptoTargets matches exact package names and optional exact symbols.
-// Only a leading vendor/ prefix is normalized; the reported symbol is unchanged.
-// Matches for functions the Go toolchain vendored into the binary (the
-// stdlib-vendoring signature) are returned separately from component-owned
-// matches so callers can keep both visible while distinguishing them.
-func MatchGoCryptoTargets(bin *golang.Binary, targets []types.GoCryptoTarget) (component, toolchain []string) {
+// Known stdlib-vendored crypto functions are excluded from the detector's scope.
+// Other leading vendor/ prefixes are normalized; reported symbols are unchanged.
+func MatchGoCryptoTargets(bin *golang.Binary, targets []types.GoCryptoTarget) []string {
 	if bin == nil {
-		return nil, nil
+		return nil
 	}
-	stdlibVendored := golang.IsStdlibVendoredBinary(bin)
+	var matches []string
 	for _, fn := range bin.Functions {
+		if golang.IsStdlibVendoredFunction(bin, fn) {
+			continue
+		}
 		for _, target := range targets {
 			if isPqcLens(target) {
 				continue
@@ -32,17 +33,11 @@ func MatchGoCryptoTargets(bin *golang.Binary, targets []types.GoCryptoTarget) (c
 			if target.Symbol != "" && strings.TrimPrefix(fn.Symbol, "vendor/") != target.Symbol {
 				continue
 			}
-			finding := fmt.Sprintf("retained Go function %s", fn.Symbol)
-			if stdlibVendored && strings.HasPrefix(fn.Package, "vendor/") {
-				finding += " (toolchain stdlib-vendored)"
-				toolchain = append(toolchain, explain(finding, target))
-			} else {
-				component = append(component, explain(finding, target))
-			}
+			matches = append(matches, explain(fmt.Sprintf("retained Go function %s", fn.Symbol), target))
 			break
 		}
 	}
-	return component, toolchain
+	return matches
 }
 
 // MatchGoDebugTargets matches GODEBUG values baked into the binary's build
@@ -76,11 +71,8 @@ func MatchGoDebugTargets(bin *golang.Binary, targets []types.GoCryptoTarget) []s
 }
 
 // ScanGoCryptoTargets returns ordinary scanner warnings, independent of FIPS
-// build validation. No match is a detection result, not a compliance verdict.
-// Component-owned findings and PQC-lens GODEBUG findings are reported as
-// "requires review"; toolchain-provided matches are labeled separately but
-// stay visible, because the runtime guard for stdlib-vendored code is owned
-// by the toolchain and can regress independently of any component.
+// build validation. Known stdlib-vendored crypto is out of scope; excluding it
+// is not a claim that its runtime paths are FIPS-approved or unreachable.
 func ScanGoCryptoTargets(root, innerPath string, targets []types.GoCryptoTarget) *types.ScanResult {
 	res := types.NewScanResult().SetPath(innerPath)
 	bin, err := golang.ReadBinary(filepath.Join(root, innerPath))
@@ -90,19 +82,13 @@ func ScanGoCryptoTargets(root, innerPath string, targets []types.GoCryptoTarget)
 	if bin == nil {
 		return nil
 	}
-	component, toolchain := MatchGoCryptoTargets(bin, targets)
+	matches := MatchGoCryptoTargets(bin, targets)
 	godebug := MatchGoDebugTargets(bin, targets)
-	if len(component)+len(toolchain)+len(godebug) == 0 {
+	if len(matches)+len(godebug) == 0 {
 		return res.Success()
 	}
-	var findings []string
-	if len(component)+len(godebug) > 0 {
-		findings = append(findings, "go crypto target evidence (requires review): "+strings.Join(append(component, godebug...), "; "))
-	}
-	if len(toolchain) > 0 {
-		findings = append(findings, "go crypto target evidence (toolchain-provided): "+strings.Join(toolchain, "; "))
-	}
-	return res.SetValidationError(types.NewValidationError(errors.New(strings.Join(findings, "; "))).SetWarning())
+	message := "go crypto target evidence (requires review): " + strings.Join(append(matches, godebug...), "; ")
+	return res.SetValidationError(types.NewValidationError(errors.New(message)).SetWarning())
 }
 
 // isPqcLens reports whether the target selects baked GODEBUG values instead
