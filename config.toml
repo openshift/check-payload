@@ -1,3 +1,23 @@
+# Opt-in binary evidence targets (--detect-go-crypto). The fips lens matches
+# every retained function in an exact package selector, including
+# initialization; the pqc lens matches GODEBUG values baked in at build time.
+# These are review candidates, not compliance verdicts or a complete crypto list.
+go_crypto_targets = [
+  { lens = "fips", package = "golang.org/x/crypto/argon2", reason = "Argon2 password derivation requires review of security use and FIPS-mode guards.", reference = "https://redhat.atlassian.net/browse/DPTP-5284" },
+  { lens = "fips", package = "golang.org/x/crypto/scrypt", reason = "scrypt password derivation requires review of security use and FIPS-mode guards.", reference = "https://redhat.atlassian.net/browse/DPTP-5284" },
+  { lens = "fips", package = "golang.org/x/crypto/blowfish", reason = "Blowfish may be a cipher or bcrypt substrate; review callers and security context.", reference = "https://redhat.atlassian.net/browse/DPTP-5284" },
+  { lens = "fips", package = "golang.org/x/crypto/chacha20poly1305", reason = "ChaCha20-Poly1305 requires review of security use and FIPS-mode guards.", reference = "https://redhat.atlassian.net/browse/DPTP-5284" },
+  { lens = "fips", package = "golang.org/x/crypto/sha3", symbol = "golang.org/x/crypto/sha3.NewLegacyKeccak256", reason = "Legacy Keccak requires review of security use.", reference = "https://redhat.atlassian.net/browse/DPTP-5284" },
+  { lens = "fips", package = "golang.org/x/crypto/sha3", symbol = "golang.org/x/crypto/sha3.NewLegacyKeccak512", reason = "Legacy Keccak requires review of security use.", reference = "https://redhat.atlassian.net/browse/DPTP-5284" },
+  # PQC lens: GODEBUG values that exclude ML-KEM hybrid key exchange groups
+  # from TLS. Defaults resolve from the main module's go directive at build
+  # time; a module older than the release that enabled a group keeps it
+  # disabled (recorded as =0 in DefaultGODEBUG) and API preferences cannot
+  # re-add it. Remediate with a //go:debug directive or a newer go directive.
+  { lens = "pqc", godebug = "tlssecpmlkem", disallow = "0", reason = "SecP256r1MLKEM768/SecP384r1MLKEM1024 hybrid key exchange groups are excluded; boundary TLS cannot negotiate them.", reference = "https://issues.redhat.com/browse/OCPSTRAT-3446" },
+  { lens = "pqc", godebug = "tlsmlkem", disallow = "0", reason = "X25519MLKEM768 hybrid key exchange is excluded; boundary TLS cannot negotiate it.", reference = "https://issues.redhat.com/browse/OCPSTRAT-3446" },
+]
+
 certified_distributions = [
   "Red Hat Enterprise Linux release 8.4 (Ootpa)",
   "Red Hat Enterprise Linux release 8.5 (Ootpa)",
