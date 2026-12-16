@@ -376,6 +376,13 @@ func validateTagLocal(ctx context.Context, tag *v1.TagReference, cfg *types.Conf
 // imagePhase is a single stage of the image validation pipeline.
 type imagePhase func(ctx context.Context, cfg *types.Config, tag *v1.TagReference, component *types.OpenshiftComponent, mountPath string, results *types.ScanResults)
 
+// scannable reports whether the scan validates a file: a regular file that is
+// executable, or named .so, since a Python extension module need not be
+// executable.
+func scannable(name string, mode fs.FileMode) bool {
+	return mode.IsRegular() && (mode.Perm()&0o111 != 0 || strings.HasSuffix(name, ".so"))
+}
+
 func walkDirScan(ctx context.Context, cfg *types.Config, tag *v1.TagReference, component *types.OpenshiftComponent, mountPath string) *types.ScanResults {
 	results := types.NewScanResults()
 	for _, phase := range []imagePhase{
@@ -437,7 +444,7 @@ func scanBinariesPhase(ctx context.Context, cfg *types.Config, tag *v1.TagRefere
 		if err != nil {
 			return err
 		}
-		if fi.Mode().Perm()&0o111 == 0 {
+		if !scannable(innerPath, fi.Mode()) {
 			return nil
 		}
 		if cfg.IgnoreFileWithTag(innerPath, tag) || cfg.IgnoreFileWithComponent(innerPath, component) {
