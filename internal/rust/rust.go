@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -151,11 +152,15 @@ var wrapperBackends = map[string]string{
 
 // CryptoModuleCandidates names the bundled crypto providers a binary carries, as
 // candidates the certified-module path can attest. Manifest crates win over the
-// coarser symbol backends, and a wrapper crate folds into its FIPS backend.
-func CryptoModuleCandidates(sbom *Sbom, denied map[string]struct{}, symbolBackends []string) []Candidate {
+// coarser symbol backends, and a wrapper crate folds into its FIPS backend. The
+// crates named by Rust symbols are used only when there is no manifest.
+func CryptoModuleCandidates(sbom *Sbom, denied map[string]struct{}, syms Symbols) []Candidate {
 	crates := sbom.LinkedCrypto(denied)
+	if sbom == nil {
+		crates = symbolCrypto(syms.Crates, denied)
+	}
 	out := slices.Clone(crates)
-	for _, backend := range symbolBackends {
+	for _, backend := range syms.Backends {
 		if !familyNamed(backendFamilies[backend], crates) {
 			out = append(out, Candidate{Name: backend, Source: SourceSymbol})
 		}
@@ -240,18 +245,162 @@ func cryptoBackendForSymbol(name string) (string, bool) {
 	return "", false
 }
 
-// BundledCryptoBackends returns the bundled crypto backends whose defined symbols
-// appear in the binary. Undefined imports (system libcrypto) are skipped.
-func BundledCryptoBackends(f *elf.File) []string {
-	var backends []string
+// Symbols is the crypto evidence in a binary's defined ELF symbols.
+type Symbols struct {
+	// Backends are the bundled crypto backends named by symbol prefixes.
+	Backends []string
+	// Crates are the crates that own Rust symbols, as rustc spells crate names.
+	Crates []string
+}
+
+// ReadSymbols reads the defined symbols of .symtab and .dynsym. Undefined
+// imports (system libcrypto) are skipped.
+func ReadSymbols(f *elf.File) Symbols {
+	var all []elf.Symbol
 	if syms, err := f.Symbols(); err == nil {
-		backends = append(backends, definedCryptoBackends(syms)...)
+		all = append(all, syms...)
 	}
 	if syms, err := f.DynamicSymbols(); err == nil {
-		backends = append(backends, definedCryptoBackends(syms)...)
+		all = append(all, syms...)
 	}
+	backends := definedCryptoBackends(all)
 	slices.Sort(backends)
-	return slices.Compact(backends)
+	crates := definedCrates(all)
+	slices.Sort(crates)
+	return Symbols{Backends: slices.Compact(backends), Crates: slices.Compact(crates)}
+}
+
+// definedCrates returns the crates owning defined Rust symbols, dups kept.
+func definedCrates(syms []elf.Symbol) []string {
+	var found []string
+	for i := range syms {
+		if syms[i].Section == elf.SHN_UNDEF {
+			continue
+		}
+		if crate, ok := symbolCrate(syms[i].Name); ok {
+			found = append(found, crate)
+		}
+	}
+	return found
+}
+
+// libNames maps a denied package to its crate name where that is not the
+// package name with dashes as underscores.
+var libNames = map[string]string{
+	"md-5": "md5",
+}
+
+// crateName returns the name rustc uses for a package's library crate.
+func crateName(pkg string) string {
+	if lib, ok := libNames[pkg]; ok {
+		return lib
+	}
+	return strings.ReplaceAll(pkg, "-", "_")
+}
+
+// symbolCrypto returns the denied packages whose crates own Rust symbols.
+func symbolCrypto(crates []string, denied map[string]struct{}) []Candidate {
+	var found []Candidate
+	for pkg := range denied {
+		if slices.Contains(crates, crateName(pkg)) {
+			found = append(found, Candidate{Name: pkg, Source: SourceSymbol})
+		}
+	}
+	return found
+}
+
+// symbolCrate returns the crate that owns a Rust symbol: the root of the
+// outermost path of a v0 symbol, or the first segment of a legacy one.
+func symbolCrate(name string) (string, bool) {
+	if rest, ok := strings.CutPrefix(name, "_R"); ok {
+		return v0Crate(rest)
+	}
+	if rest, ok := strings.CutPrefix(name, "_ZN"); ok {
+		return legacyCrate(rest)
+	}
+	return "", false
+}
+
+// v0Crate follows the outermost path of a v0 mangled name to its crate root:
+//
+//	_R [encoding-version] { N<namespace> | I | (M|X) [s<base62>_] } C [s<base62>_] <len>[_]<crate>
+func v0Crate(s string) (string, bool) {
+	s = strings.TrimLeft(s, "0123456789")
+	for s != "" {
+		switch s[0] {
+		case 'N':
+			if len(s) < 2 {
+				return "", false
+			}
+			s = s[2:]
+		case 'I':
+			s = s[1:]
+		case 'M', 'X':
+			s = skipDisambiguator(s[1:])
+		case 'C':
+			n, rest, ok := splitLength(skipDisambiguator(s[1:]))
+			rest = strings.TrimPrefix(rest, "_")
+			if !ok || n > len(rest) || !isIdent(rest[:n]) {
+				return "", false
+			}
+			return rest[:n], true
+		default:
+			return "", false
+		}
+	}
+	return "", false
+}
+
+// skipDisambiguator drops a leading v0 disambiguator, s<base62>_.
+func skipDisambiguator(s string) string {
+	if !strings.HasPrefix(s, "s") {
+		return s
+	}
+	if i := strings.IndexByte(s, '_'); i >= 0 {
+		return s[i+1:]
+	}
+	return s
+}
+
+// legacyCrate returns the first path segment of a legacy Rust symbol,
+// _ZN {<len><bytes>} 17h<16 hex>E. The hash segment tells it from a C++ name.
+func legacyCrate(s string) (string, bool) {
+	var segments []string
+	for !strings.HasPrefix(s, "E") {
+		n, rest, ok := splitLength(s)
+		if !ok || n > len(rest) {
+			return "", false
+		}
+		segments = append(segments, rest[:n])
+		s = rest[n:]
+	}
+	if len(segments) < 2 || !isLegacyHash(segments[len(segments)-1]) || !isIdent(segments[0]) {
+		return "", false
+	}
+	return segments[0], true
+}
+
+// splitLength splits a positive decimal length with no leading zero off s.
+func splitLength(s string) (int, string, bool) {
+	digits := len(s) - len(strings.TrimLeft(s, "0123456789"))
+	if digits == 0 || s[0] == '0' {
+		return 0, "", false
+	}
+	n, err := strconv.Atoi(s[:digits])
+	if err != nil {
+		return 0, "", false
+	}
+	return n, s[digits:], true
+}
+
+const identChars = "_0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+func isIdent(s string) bool {
+	return s != "" && strings.Trim(s, identChars) == ""
+}
+
+func isLegacyHash(seg string) bool {
+	return len(seg) == 17 && seg[0] == 'h' && strings.Trim(seg[1:], "0123456789abcdef") == ""
 }
 
 // definedCryptoBackends returns backends named by defined symbols, dups kept.

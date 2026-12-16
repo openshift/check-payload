@@ -89,6 +89,31 @@ func TestScanRealRustBinary(t *testing.T) {
 			// Real assurance needs a cargo-auditable build that survives stripping.
 			note: "stripped bundled-crypto binary with no manifest is only a warning",
 		},
+		{
+			name:         "rustcrypto-noaudit",
+			wantLevel:    types.Error,
+			wantIs:       types.ErrRustBundledCrypto,
+			wantContains: []string{"sha2"},
+			note:         "pure-Rust primitive named by Rust symbols when there is no manifest",
+		},
+		{
+			name:         "openssl-sha2-noaudit",
+			wantLevel:    types.Error,
+			wantIs:       types.ErrRustBundledCrypto,
+			wantContains: []string{"sha2"},
+			note:         "system openssl linkage does not excuse a denied crate named by Rust symbols",
+		},
+		{
+			name:        "openssl-noaudit",
+			wantSuccess: true,
+			note:        "system openssl, and the Rust symbols name no denied crate",
+		},
+		{
+			name:      "openssl-stripped",
+			wantLevel: types.Warning,
+			wantIs:    types.ErrRustNoAuditable,
+			note:      "system openssl with no manifest and no symbols to inspect is inconclusive",
+		},
 	}
 
 	ctx := context.Background()

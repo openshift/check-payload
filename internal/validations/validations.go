@@ -79,13 +79,13 @@ type Baton struct {
 	GoNoCrypto   bool
 	GoNativeFIPS bool
 
-	GoVersion          *semver.Version
-	GoBuildInfo        *buildinfo.BuildInfo
-	GoSymTable         *gosym.Table
-	RustAudit          *rust.Sbom
-	RustAuditErr       error
-	RustCryptoBackends []string
-	ModulesUsed        []string
+	GoVersion    *semver.Version
+	GoBuildInfo  *buildinfo.BuildInfo
+	GoSymTable   *gosym.Table
+	RustAudit    *rust.Sbom
+	RustAuditErr error
+	RustSymbols  rust.Symbols
+	ModulesUsed  []string
 }
 
 // rustDeniedCrypto is the manifest-signal denylist. getConfig unions the embedded
@@ -527,7 +527,7 @@ func isRustExecutable(path string, baton *Baton) (bool, error) {
 	if !rust.IsRustExecutable(exe) {
 		return false, nil
 	}
-	baton.RustCryptoBackends = rust.BundledCryptoBackends(exe)
+	baton.RustSymbols = rust.ReadSymbols(exe)
 	// A Rust binary without cargo-auditable is still Rust. An absent manifest
 	// warns. A present-but-unparseable one is recorded to fail closed.
 	if sbom, err := rust.ReadAuditable(exe); err != nil {
@@ -542,16 +542,17 @@ func isRustExecutable(path string, baton *Baton) (bool, error) {
 // provider evidence, attestation first. An attested bundled provider passes even
 // when statically linked, because the binary carries its own certified crypto.
 // System OpenSSL linkage (recorded by validateExeOpenssl) is the compliant
-// dynamic case. Only when neither is present does it fall back to the static
-// rule, and otherwise to an inconclusive warning: the denylist is non-exhaustive,
-// so an absent hit is not proof of compliance.
+// dynamic case, but only when a manifest or Rust symbols showed what else the
+// binary carries. Otherwise it falls back to the static rule, and then to an
+// inconclusive warning: the denylist is non-exhaustive, so an absent hit is not
+// proof of compliance.
 func validateRustCrypto(_ context.Context, _ string, baton *Baton) *types.ValidationError {
 	// A present-but-unparseable manifest is corrupt audit evidence. Fail closed
 	// rather than fall through to the absent-manifest warning.
 	if baton.RustAuditErr != nil {
 		return types.NewValidationError(fmt.Errorf("%w: %w", types.ErrRustInvalidAuditable, baton.RustAuditErr))
 	}
-	candidates := rust.CryptoModuleCandidates(baton.RustAudit, rustDeniedCrypto, baton.RustCryptoBackends)
+	candidates := rust.CryptoModuleCandidates(baton.RustAudit, rustDeniedCrypto, baton.RustSymbols)
 	attested, unattested := classifyRustCandidates(candidates, rustCertifiedModules)
 
 	hasSystemOpenssl := slices.Contains(baton.ModulesUsed, moduleOpenssl)
@@ -563,7 +564,8 @@ func validateRustCrypto(_ context.Context, _ string, baton *Baton) *types.Valida
 	if len(attested) > 0 {
 		return nil // attested bundled provider; static linkage is expected
 	}
-	if hasSystemOpenssl {
+	inspected := baton.RustAudit != nil || len(baton.RustSymbols.Crates) > 0
+	if hasSystemOpenssl && inspected {
 		return nil // system OpenSSL FIPS provider: the compliant dynamic case
 	}
 	if baton.Static {

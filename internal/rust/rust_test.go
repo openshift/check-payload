@@ -68,7 +68,7 @@ func TestDefinedCryptoBackends(t *testing.T) {
 			want: []string{"bundled-openssl"},
 		},
 		{
-			name: "every matching symbol is reported (BundledCryptoBackends dedups)",
+			name: "every matching symbol is reported (ReadSymbols dedups)",
 			syms: []elf.Symbol{
 				{Name: "ring_core_0_17_14__a", Section: defined},
 				{Name: "ring_core_0_17_14__b", Section: defined},
@@ -86,6 +86,76 @@ func TestDefinedCryptoBackends(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			require.Equal(t, tt.want, definedCryptoBackends(tt.syms))
 		})
+	}
+}
+
+func TestSymbolCrate(t *testing.T) {
+	tests := []struct {
+		name   string
+		symbol string
+		want   string
+		wantOK bool
+	}{
+		{"v0 nested path", "_RNvNtCsbVdNgxlGHHt_4sha26sha25611compress256", "sha2", true},
+		{"v0 static with a vendor suffix", "_RNvNtNtNtCsbVdNgxlGHHt_4sha26sha2563x8611shani_cpuid7STORAGE.0", "sha2", true},
+		{"v0 generic instantiation", "_RINvCsct14jbNhUjP_6subtle9black_boxhECshaAvr8uZyoa_11vllm_server", "subtle", true},
+		{"v0 trait impl with a disambiguator", "_RNvXs0_NtCsfXjzTZ1Bo9U_8arrayvec6errorsNtB5_13CapacityError3fmt", "arrayvec", true},
+		{"v0 inherent impl", "_RNvMCsgprQLhwv33n_6blake3NtB2_4Hash6to_hex", "blake3", true},
+		{"v0 encoding version", "_R0NvCs1234_4sha26digest", "sha2", true},
+		{"v0 empty crate disambiguator", "_RNvCs_4ring6digest", "ring", true},
+		{"v0 crate without a disambiguator", "_RNvC4ring6digest", "ring", true},
+		{"v0 separator before a leading underscore", "_RNvCs1_4__abc3foo", "_abc", true},
+		{"v0 trait definition path is not followed", "_RNvYNtCs1_4sha26Sha2563foo", "", false},
+		{"v0 leading backref is not followed", "_RNvB2_3foo", "", false},
+		{"v0 truncated after the namespace tag", "_RN", "", false},
+		{"v0 length past the end", "_RNvCs1_9sha2", "", false},
+		{"v0 length with a leading zero", "_RNvCs1_04sha2", "", false},
+		{"v0 non-identifier crate bytes", "_RNvCs1_4sh.23foo", "", false},
+		{"v0 punycode crate is not decoded", "_RNvCs1_u4sha23foo", "", false},
+		{"legacy path", "_ZN4sha26sha25611compress25617h0123456789abcdefE", "sha2", true},
+		{"legacy path with a vendor suffix", "_ZN4ring6digest4sha217h0123456789abcdefE.llvm.42", "ring", true},
+		{"legacy impl block is not a crate", "_ZN50_$LT$sha2..Sha256$u20$as$u20$digest..Digest$GT$6digest17h0123456789abcdefE", "", false},
+		{"C++ nested name is not Rust", "_ZN3foo3barEv", "", false},
+		{"C++ name ending in a hash-like segment is not Rust without 17h", "_ZN4sha23bazE", "", false},
+		{"legacy hash must be lowercase hex", "_ZN4sha23baz17h0123456789ABCDEFE", "", false},
+		{"legacy truncated segment", "_ZN4sha", "", false},
+		{"legacy unterminated", "_ZN4sha23baz17h0123456789abcdef", "", false},
+		{"C symbol", "OPENSSL_init_crypto", "", false},
+		{"plain name starting with _R", "_Rfoo", "", false},
+		{"empty", "", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := symbolCrate(tt.symbol)
+			require.Equal(t, tt.wantOK, ok)
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestDefinedCrates(t *testing.T) {
+	const defined = elf.SectionIndex(1)
+
+	syms := []elf.Symbol{
+		{Name: "_RNvNtCsbVdNgxlGHHt_4sha26sha25611compress256", Section: defined},
+		{Name: "_RNvNtCsbVdNgxlGHHt_4sha26sha2566digest", Section: defined},
+		{Name: "_RNvCs1_4ring6digest", Section: elf.SHN_UNDEF},
+		{Name: "main", Section: defined},
+		{Name: "_ZN3foo3barEv", Section: defined},
+	}
+	require.Equal(t, []string{"sha2", "sha2"}, definedCrates(syms))
+}
+
+func TestCrateName(t *testing.T) {
+	tests := map[string]string{
+		"sha2":            "sha2",
+		"aes-gcm":         "aes_gcm",
+		"aws-lc-fips-sys": "aws_lc_fips_sys",
+		"ed25519-dalek":   "ed25519_dalek",
+		"md-5":            "md5",
+	}
+	for pkg, want := range tests {
+		require.Equal(t, want, crateName(pkg), pkg)
 	}
 }
 
@@ -150,18 +220,18 @@ func TestLinkedCrypto(t *testing.T) {
 
 func TestCryptoModuleCandidates(t *testing.T) {
 	denied := map[string]struct{}{
-		"ring": {}, "sha2": {}, "openssl-src": {}, "aws-lc-rs": {}, "aws-lc-fips-sys": {}, "aws-lc-sys": {},
+		"ring": {}, "sha2": {}, "openssl-src": {}, "aws-lc-rs": {}, "aws-lc-fips-sys": {}, "aws-lc-sys": {}, "md-5": {},
 	}
 
 	tests := []struct {
 		name    string
 		sbom    *Sbom
-		symbols []string
+		symbols Symbols
 		want    []Candidate
 	}{
 		{
 			name:    "no manifest falls back to symbol backends",
-			symbols: []string{"ring", "bundled-openssl"},
+			symbols: Symbols{Backends: []string{"ring", "bundled-openssl"}},
 			want: []Candidate{
 				{Name: "bundled-openssl", Source: SourceSymbol},
 				{Name: "ring", Source: SourceSymbol},
@@ -170,19 +240,19 @@ func TestCryptoModuleCandidates(t *testing.T) {
 		{
 			name:    "manifest crate and its symbol backend dedup to one candidate",
 			sbom:    &Sbom{Packages: []Package{{Name: "ring", Version: "0.17.14", Kind: "runtime"}}},
-			symbols: []string{"ring"},
+			symbols: Symbols{Backends: []string{"ring"}},
 			want:    []Candidate{{Name: "ring", Version: "0.17.14", Source: SourceManifest}},
 		},
 		{
 			name:    "precise fips crate suppresses the coarse aws-lc symbol",
 			sbom:    &Sbom{Packages: []Package{{Name: "aws-lc-fips-sys", Version: "0.13.3", Kind: "build"}}},
-			symbols: []string{"aws-lc"},
+			symbols: Symbols{Backends: []string{"aws-lc"}},
 			want:    []Candidate{{Name: "aws-lc-fips-sys", Version: "0.13.3", Source: SourceManifest}},
 		},
 		{
 			name:    "symbol backend with no manifest crate of its family is kept",
 			sbom:    &Sbom{Packages: []Package{{Name: "serde", Kind: "runtime"}}},
-			symbols: []string{"aws-lc"},
+			symbols: Symbols{Backends: []string{"aws-lc"}},
 			want:    []Candidate{{Name: "aws-lc", Source: SourceSymbol}},
 		},
 		{
@@ -201,13 +271,47 @@ func TestCryptoModuleCandidates(t *testing.T) {
 				{Name: "aws-lc-rs", Version: "1.13.0", Kind: "runtime"},
 				{Name: "aws-lc-fips-sys", Version: "0.13.3", Kind: "build"},
 			}},
-			symbols: []string{"aws-lc"},
+			symbols: Symbols{Backends: []string{"aws-lc"}},
 			want:    []Candidate{{Name: "aws-lc-fips-sys", Version: "0.13.3", Source: SourceManifest}},
 		},
 		{
 			name: "aws-lc-rs wrapper without its fips backend stays a candidate",
 			sbom: &Sbom{Packages: []Package{{Name: "aws-lc-rs", Version: "1.13.0", Kind: "runtime"}}},
 			want: []Candidate{{Name: "aws-lc-rs", Version: "1.13.0", Source: SourceManifest}},
+		},
+		{
+			name:    "no manifest falls back to crates named by Rust symbols",
+			symbols: Symbols{Crates: []string{"core", "serde", "sha2", "std"}},
+			want:    []Candidate{{Name: "sha2", Source: SourceSymbol}},
+		},
+		{
+			name:    "a package is matched by its crate name",
+			symbols: Symbols{Crates: []string{"aws_lc_rs", "md5"}},
+			want: []Candidate{
+				{Name: "aws-lc-rs", Source: SourceSymbol},
+				{Name: "md-5", Source: SourceSymbol},
+			},
+		},
+		{
+			name:    "a symbol crate and its symbol backend dedup to one candidate",
+			symbols: Symbols{Backends: []string{"ring"}, Crates: []string{"ring"}},
+			want:    []Candidate{{Name: "ring", Source: SourceSymbol}},
+		},
+		{
+			name:    "aws-lc-rs symbol crate folds into its fips backend crate",
+			symbols: Symbols{Backends: []string{"aws-lc"}, Crates: []string{"aws_lc_fips_sys", "aws_lc_rs"}},
+			want:    []Candidate{{Name: "aws-lc-fips-sys", Source: SourceSymbol}},
+		},
+		{
+			name:    "the manifest is authoritative over symbol crates",
+			sbom:    &Sbom{Packages: []Package{{Name: "serde", Kind: "runtime"}}},
+			symbols: Symbols{Crates: []string{"sha2"}},
+			want:    nil,
+		},
+		{
+			name:    "no manifest and no denied symbol crate yields no candidate",
+			symbols: Symbols{Crates: []string{"core", "std"}},
+			want:    nil,
 		},
 	}
 	for _, tt := range tests {
