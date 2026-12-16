@@ -249,36 +249,40 @@ func cryptoBackendForSymbol(name string) (string, bool) {
 type Symbols struct {
 	// Backends are the bundled crypto backends named by symbol prefixes.
 	Backends []string
-	// Crates are the crates that own Rust symbols, as rustc spells crate names.
+	// Crates are the crates named by Rust symbols, as rustc spells crate names.
 	Crates []string
+	// Symtab reports whether .symtab named Rust crates. .dynsym holds only a
+	// binary's exports, so crates read from it alone do not show what it carries.
+	Symtab bool
 }
 
 // ReadSymbols reads the defined symbols of .symtab and .dynsym. Undefined
 // imports (system libcrypto) are skipped.
 func ReadSymbols(f *elf.File) Symbols {
-	var all []elf.Symbol
-	if syms, err := f.Symbols(); err == nil {
-		all = append(all, syms...)
-	}
-	if syms, err := f.DynamicSymbols(); err == nil {
-		all = append(all, syms...)
-	}
+	symtab, _ := f.Symbols()
+	dynsym, _ := f.DynamicSymbols()
+	return readSymbols(symtab, dynsym)
+}
+
+func readSymbols(symtab, dynsym []elf.Symbol) Symbols {
+	all := slices.Concat(symtab, dynsym)
 	backends := definedCryptoBackends(all)
 	slices.Sort(backends)
 	crates := definedCrates(all)
 	slices.Sort(crates)
-	return Symbols{Backends: slices.Compact(backends), Crates: slices.Compact(crates)}
+	return Symbols{
+		Backends: slices.Compact(backends),
+		Crates:   slices.Compact(crates),
+		Symtab:   len(definedCrates(symtab)) > 0,
+	}
 }
 
-// definedCrates returns the crates owning defined Rust symbols, dups kept.
+// definedCrates returns the crates named by defined Rust symbols, dups kept.
 func definedCrates(syms []elf.Symbol) []string {
 	var found []string
 	for i := range syms {
-		if syms[i].Section == elf.SHN_UNDEF {
-			continue
-		}
-		if crate, ok := symbolCrate(syms[i].Name); ok {
-			found = append(found, crate)
+		if syms[i].Section != elf.SHN_UNDEF {
+			found = append(found, symbolCrates(syms[i].Name)...)
 		}
 	}
 	return found
@@ -298,7 +302,7 @@ func crateName(pkg string) string {
 	return strings.ReplaceAll(pkg, "-", "_")
 }
 
-// symbolCrypto returns the denied packages whose crates own Rust symbols.
+// symbolCrypto returns the denied packages whose crates Rust symbols name.
 func symbolCrypto(crates []string, denied map[string]struct{}) []Candidate {
 	var found []Candidate
 	for pkg := range denied {
@@ -309,16 +313,20 @@ func symbolCrypto(crates []string, denied map[string]struct{}) []Candidate {
 	return found
 }
 
-// symbolCrate returns the crate that owns a Rust symbol: the root of the
-// outermost path of a v0 symbol, or the first segment of a legacy one.
-func symbolCrate(name string) (string, bool) {
+// symbolCrates returns the crates a Rust symbol names: the root of the
+// outermost path of a v0 symbol, or the crate and the crates of any impl or
+// generic types in a legacy one.
+func symbolCrates(name string) []string {
 	if rest, ok := strings.CutPrefix(name, "_R"); ok {
-		return v0Crate(rest)
+		if crate, ok := v0Crate(rest); ok {
+			return []string{crate}
+		}
+		return nil
 	}
 	if rest, ok := strings.CutPrefix(name, "_ZN"); ok {
-		return legacyCrate(rest)
+		return legacyCrates(rest)
 	}
-	return "", false
+	return nil
 }
 
 // v0Crate follows the outermost path of a v0 mangled name to its crate root:
@@ -327,23 +335,24 @@ func symbolCrate(name string) (string, bool) {
 func v0Crate(s string) (string, bool) {
 	s = strings.TrimLeft(s, "0123456789")
 	for s != "" {
+		var ok bool
 		switch s[0] {
 		case 'N':
-			if len(s) < 2 {
+			if len(s) < 2 || !isLetter(s[1]) {
 				return "", false
 			}
 			s = s[2:]
 		case 'I':
 			s = s[1:]
 		case 'M', 'X':
-			s = skipDisambiguator(s[1:])
-		case 'C':
-			n, rest, ok := splitLength(skipDisambiguator(s[1:]))
-			rest = strings.TrimPrefix(rest, "_")
-			if !ok || n > len(rest) || !isIdent(rest[:n]) {
+			if s, ok = skipDisambiguator(s[1:]); !ok {
 				return "", false
 			}
-			return rest[:n], true
+		case 'C':
+			if s, ok = skipDisambiguator(s[1:]); !ok {
+				return "", false
+			}
+			return v0Identifier(s)
 		default:
 			return "", false
 		}
@@ -352,32 +361,82 @@ func v0Crate(s string) (string, bool) {
 }
 
 // skipDisambiguator drops a leading v0 disambiguator, s<base62>_.
-func skipDisambiguator(s string) string {
-	if !strings.HasPrefix(s, "s") {
-		return s
+func skipDisambiguator(s string) (string, bool) {
+	rest, ok := strings.CutPrefix(s, "s")
+	if !ok {
+		return s, true
 	}
-	if i := strings.IndexByte(s, '_'); i >= 0 {
-		return s[i+1:]
+	i := strings.IndexByte(rest, '_')
+	if i < 0 || strings.Trim(rest[:i], base62Chars) != "" {
+		return "", false
 	}
-	return s
+	return rest[i+1:], true
 }
 
-// legacyCrate returns the first path segment of a legacy Rust symbol,
-// _ZN {<len><bytes>} 17h<16 hex>E. The hash segment tells it from a C++ name.
-func legacyCrate(s string) (string, bool) {
+// v0Identifier decodes <len>[_]<bytes>. The _ separator is present exactly
+// when the bytes start with a digit or an underscore.
+func v0Identifier(s string) (string, bool) {
+	n, rest, ok := splitLength(s)
+	if !ok {
+		return "", false
+	}
+	if r, sep := strings.CutPrefix(rest, "_"); sep {
+		if r == "" || (r[0] != '_' && !isDigit(r[0])) {
+			return "", false
+		}
+		rest = r
+	}
+	if n > len(rest) || !isIdent(rest[:n]) {
+		return "", false
+	}
+	return rest[:n], true
+}
+
+// legacyCrates returns the crates a legacy Rust symbol names,
+// _ZN {<len><bytes>} 17h<16 hex>E: its first segment when that is a plain
+// crate name, and the crate of each path inside an impl or generic type,
+// such as sha2 and digest in _$LT$sha2..Sha256$u20$as$u20$digest..Digest$GT$.
+// The hash segment tells it from a C++ name.
+func legacyCrates(s string) []string {
 	var segments []string
 	for !strings.HasPrefix(s, "E") {
 		n, rest, ok := splitLength(s)
 		if !ok || n > len(rest) {
-			return "", false
+			return nil
 		}
 		segments = append(segments, rest[:n])
 		s = rest[n:]
 	}
-	if len(segments) < 2 || !isLegacyHash(segments[len(segments)-1]) || !isIdent(segments[0]) {
-		return "", false
+	if (s != "E" && !strings.HasPrefix(s, "E.")) || len(segments) < 2 || !isLegacyHash(segments[len(segments)-1]) {
+		return nil
 	}
-	return segments[0], true
+	var crates []string
+	if isIdent(segments[0]) {
+		crates = append(crates, segments[0])
+	}
+	for _, seg := range segments[:len(segments)-1] {
+		crates = append(crates, legacyTypeCrates(seg)...)
+	}
+	return crates
+}
+
+// legacyTypeDelims are the escapes that end one path and may start another
+// in a legacy segment's type text.
+var legacyTypeDelims = strings.NewReplacer(
+	"$LT$", " ", "$GT$", " ", "$u20$", " ", "$C$", " ", "$RF$", " ", "$BP$", " ",
+	"$u5b$", " ", "$u5d$", " ", "$LP$", " ", "$RP$", " ", "$u3b$", " ",
+)
+
+// legacyTypeCrates returns the first segment of each crate-qualified path,
+// crate..item, in a legacy segment.
+func legacyTypeCrates(seg string) []string {
+	var crates []string
+	for _, word := range strings.Fields(legacyTypeDelims.Replace(seg)) {
+		if crate, _, ok := strings.Cut(word, ".."); ok && isIdent(crate) {
+			crates = append(crates, crate)
+		}
+	}
+	return crates
 }
 
 // splitLength splits a positive decimal length with no leading zero off s.
@@ -393,10 +452,21 @@ func splitLength(s string) (int, string, bool) {
 	return n, s[digits:], true
 }
 
-const identChars = "_0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+const (
+	base62Chars = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	identChars  = "_" + base62Chars
+)
 
 func isIdent(s string) bool {
 	return s != "" && strings.Trim(s, identChars) == ""
+}
+
+func isDigit(b byte) bool {
+	return '0' <= b && b <= '9'
+}
+
+func isLetter(b byte) bool {
+	return ('a' <= b && b <= 'z') || ('A' <= b && b <= 'Z')
 }
 
 func isLegacyHash(seg string) bool {

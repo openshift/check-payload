@@ -114,6 +114,27 @@ func TestScanRealRustBinary(t *testing.T) {
 			wantIs:    types.ErrRustNoAuditable,
 			note:      "system openssl with no manifest and no symbols to inspect is inconclusive",
 		},
+		{
+			name:         "rustcrypto-traits-noaudit",
+			wantLevel:    types.Error,
+			wantIs:       types.ErrRustBundledCrypto,
+			wantContains: []string{"aes", "hmac", "sha2"},
+			note:         "trait-heavy RustCrypto crates named by v0 symbols; aes-gcm itself is fully inlined",
+		},
+		{
+			name:         "legacy-rustcrypto-noaudit",
+			wantLevel:    types.Error,
+			wantIs:       types.ErrRustBundledCrypto,
+			wantContains: []string{"aes", "hmac", "sha2"},
+			note:         "the same crates named by legacy symbols, including impl paths",
+		},
+		{
+			name:         "openssl-sha2-exports-stripped",
+			wantLevel:    types.Error,
+			wantIs:       types.ErrRustBundledCrypto,
+			wantContains: []string{"sha2"},
+			note:         "a denied crate in the exports of a stripped binary still fails",
+		},
 	}
 
 	ctx := context.Background()

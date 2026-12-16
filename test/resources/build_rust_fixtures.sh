@@ -20,6 +20,9 @@ set -euo pipefail
 #   openssl-sha2-noaudit  system openssl + sha2, no auditable   (FAIL: sha2 named by Rust symbols)
 #   openssl-noaudit       system openssl only, no auditable     (PASS: symbols show no denied crate)
 #   openssl-stripped      openssl-noaudit with .symtab stripped (WARN: nothing to inspect)
+#   rustcrypto-traits-noaudit  hmac + aes-gcm + sha2, no auditable (FAIL: aes, hmac, sha2 named by v0 symbols)
+#   legacy-rustcrypto-noaudit  the same, legacy symbol mangling   (FAIL: aes, hmac, sha2 named by legacy symbols)
+#   openssl-sha2-exports-stripped  openssl-sha2 linked -rdynamic, stripped (FAIL: sha2 named by exports)
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 OUT="$SCRIPT_DIR/rust"
 WORK="$(mktemp -d)"
@@ -37,6 +40,11 @@ mkcrate ring-bin 'ring = "0.17"' 'fn main(){ let d = ring::digest::digest(&ring:
 mkcrate rustcrypto 'sha2 = "0.10"' 'use sha2::{Sha256,Digest}; fn main(){ let mut h=Sha256::new(); h.update(b"x"); println!("{:x}", h.finalize()); }'
 mkcrate clean 'serde = "1"' 'fn main(){ println!("clean"); }'
 mkcrate openssl-bin 'openssl = "0.10"' 'fn main(){ println!("{}", openssl::sha::sha256(b"x").len()); }'
+mkcrate rustcrypto-traits 'aes-gcm = "0.10"
+hmac = "0.12"
+sha2 = "0.10"' 'use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce}; use hmac::{Hmac, Mac}; use sha2::Sha256;
+fn main(){ let mut m = <Hmac<Sha256> as Mac>::new_from_slice(b"k").unwrap(); m.update(b"x"); let t = m.finalize().into_bytes();
+let c = Aes256Gcm::new_from_slice(&[0u8; 32]).unwrap(); let ct = c.encrypt(Nonce::from_slice(&[0u8; 12]), b"x".as_ref()).unwrap(); println!("{} {}", t.len(), ct.len()); }'
 mkcrate openssl-sha2 'openssl = "0.10"
 sha2 = "0.10"' 'use sha2::{Sha256,Digest}; fn main(){ println!("{} {:x}", openssl::sha::sha256(b"x").len(), Sha256::digest(b"x")); }'
 
@@ -53,6 +61,12 @@ noaudit() { ( cd "$WORK/$1" && cargo build --release -q && cp target/release/"$1
 noaudit rustcrypto rustcrypto-noaudit
 noaudit openssl-sha2 openssl-sha2-noaudit
 noaudit openssl-bin openssl-noaudit
+noaudit rustcrypto-traits rustcrypto-traits-noaudit
+( cd rustcrypto-traits && RUSTC_BOOTSTRAP=1 RUSTFLAGS="-Z unstable-options -C symbol-mangling-version=legacy" cargo build --release -q && cp target/release/rustcrypto-traits "$OUT/legacy-rustcrypto-noaudit" )
+
+# stripped, but -rdynamic leaves Rust symbols in .dynsym
+( cd openssl-sha2 && RUSTFLAGS="-C link-args=-rdynamic" cargo build --release -q && cp target/release/openssl-sha2 "$OUT/openssl-sha2-exports-stripped" )
+strip "$OUT/openssl-sha2-exports-stripped"
 
 # links system openssl, with no manifest and no symbol table left to inspect
 cp "$OUT/openssl-noaudit" "$OUT/openssl-stripped"

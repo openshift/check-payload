@@ -542,8 +542,8 @@ func isRustExecutable(path string, baton *Baton) (bool, error) {
 // provider evidence, attestation first. An attested bundled provider passes even
 // when statically linked, because the binary carries its own certified crypto.
 // System OpenSSL linkage (recorded by validateExeOpenssl) is the compliant
-// dynamic case, but only when a manifest or Rust symbols showed what else the
-// binary carries. Otherwise it falls back to the static rule, and then to an
+// dynamic case, but only when a manifest or the symbol table showed what else
+// the binary carries. Otherwise it falls back to the static rule, and then to an
 // inconclusive warning: the denylist is non-exhaustive, so an absent hit is not
 // proof of compliance.
 func validateRustCrypto(_ context.Context, _ string, baton *Baton) *types.ValidationError {
@@ -564,7 +564,7 @@ func validateRustCrypto(_ context.Context, _ string, baton *Baton) *types.Valida
 	if len(attested) > 0 {
 		return nil // attested bundled provider; static linkage is expected
 	}
-	inspected := baton.RustAudit != nil || len(baton.RustSymbols.Crates) > 0
+	inspected := baton.RustAudit != nil || baton.RustSymbols.Symtab
 	if hasSystemOpenssl && inspected {
 		return nil // system OpenSSL FIPS provider: the compliant dynamic case
 	}
