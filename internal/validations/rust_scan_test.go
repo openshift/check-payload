@@ -38,6 +38,7 @@ func TestScanRealRustBinary(t *testing.T) {
 
 	tests := []struct {
 		name            string
+		wantSkip        bool
 		wantSuccess     bool
 		wantLevel       types.ErrorLevel
 		wantIs          error
@@ -149,12 +150,44 @@ func TestScanRealRustBinary(t *testing.T) {
 			wantContains: []string{"sha2"},
 			note:         "a denied crate in the exports of a stripped binary still fails",
 		},
+		{
+			name:         "pyo3_sha2.abi3.so",
+			wantLevel:    types.Error,
+			wantIs:       types.ErrRustBundledCrypto,
+			wantContains: []string{"sha2"},
+			note:         "PyO3 module bundling a pure-Rust primitive",
+		},
+		{
+			name:        "pyo3_clean.abi3.so",
+			wantSuccess: true,
+			note:        "PyO3 module whose symbols name no denied crate",
+		},
+		{
+			name:      "pyo3_stripped.abi3.so",
+			wantLevel: types.Warning,
+			wantIs:    types.ErrRustNoAuditable,
+			note:      "stripped PyO3 module with no manifest is inconclusive",
+		},
+		{
+			name:     "rust_cdylib.so",
+			wantSkip: true,
+			note:     "a Rust shared library that is not a Python extension is out of scope",
+		},
+		{
+			name:     "c_ext.so",
+			wantSkip: true,
+			note:     "a Python extension not built by rustc is out of scope",
+		},
 	}
 
 	ctx := context.Background()
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			res := ScanBinary(ctx, topDir, "/"+tc.name, nil)
+			if tc.wantSkip {
+				require.True(t, res.Skip, "expected the file to be skipped")
+				return
+			}
 			require.False(t, res.Skip, "binary was skipped, expected it to be scanned")
 
 			if tc.wantSuccess {

@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -407,6 +408,32 @@ func TestShouldSkipOSValidation(t *testing.T) {
 			result := tc.config.ShouldIgnoreOSValidation(tc.tag, tc.component, types.ErrOSNotCertified)
 			if result != tc.expected {
 				t.Errorf("shouldSkipOSValidation() = %v, expected %v", result, tc.expected)
+			}
+		})
+	}
+}
+
+func TestScannable(t *testing.T) {
+	tests := []struct {
+		name string
+		path string
+		mode fs.FileMode
+		want bool
+	}{
+		{"executable", "/usr/bin/foo", 0o755, true},
+		{"group-executable only", "/usr/bin/foo", 0o710, true},
+		{"non-executable file", "/etc/foo.conf", 0o644, false},
+		{"non-executable Python extension module", "/site-packages/foo/_rust.abi3.so", 0o644, true},
+		{"non-executable versioned library", "/usr/lib64/libfoo.so.3", 0o644, false},
+		{"non-executable name containing .so", "/usr/share/foo.so.txt", 0o644, false},
+		{"executable shared library", "/usr/lib64/libfoo.so.3", 0o755, true},
+		{"directory named .so", "/opt/foo.so", fs.ModeDir | 0o755, false},
+		{"symlink named .so", "/opt/foo.so", fs.ModeSymlink | 0o777, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := scannable(tt.path, tt.mode); got != tt.want {
+				t.Errorf("scannable(%q, %v) = %v, want %v", tt.path, tt.mode, got, tt.want)
 			}
 		})
 	}

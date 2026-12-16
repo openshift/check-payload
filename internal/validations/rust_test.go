@@ -198,6 +198,34 @@ func TestValidateRustCryptoVerdict(t *testing.T) {
 			wantNil: true,
 		},
 		{
+			name:    "PyO3 module whose symbols name no denied crate passes without openssl",
+			baton:   &Baton{PythonExtension: true, RustSymbols: rust.Symbols{Crates: []string{"pyo3", "std"}, Symtab: true}},
+			wantNil: true,
+		},
+		{
+			name:    "PyO3 module with a clean manifest passes without openssl",
+			baton:   &Baton{PythonExtension: true, RustAudit: cleanManifest},
+			wantNil: true,
+		},
+		{
+			name:      "PyO3 module bundling a denied crate fails",
+			baton:     &Baton{PythonExtension: true, RustSymbols: rust.Symbols{Crates: []string{"pyo3", "sha2"}}},
+			wantLevel: types.Error,
+			wantIs:    types.ErrRustBundledCrypto,
+		},
+		{
+			name:      "PyO3 module with nothing to inspect is inconclusive",
+			baton:     &Baton{PythonExtension: true},
+			wantLevel: types.Warning,
+			wantIs:    types.ErrRustNoAuditable,
+		},
+		{
+			name:      "PyO3 module linking openssl with nothing to inspect is inconclusive",
+			baton:     &Baton{PythonExtension: true, ModulesUsed: []string{moduleOpenssl}},
+			wantLevel: types.Warning,
+			wantIs:    types.ErrRustNoAuditable,
+		},
+		{
 			name:      "dynamic clean binary with a manifest is indeterminate, not a pass",
 			baton:     &Baton{RustAudit: cleanManifest},
 			wantLevel: types.Warning,

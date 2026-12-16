@@ -79,13 +79,14 @@ type Baton struct {
 	GoNoCrypto   bool
 	GoNativeFIPS bool
 
-	GoVersion    *semver.Version
-	GoBuildInfo  *buildinfo.BuildInfo
-	GoSymTable   *gosym.Table
-	RustAudit    *rust.Sbom
-	RustAuditErr error
-	RustSymbols  rust.Symbols
-	ModulesUsed  []string
+	GoVersion       *semver.Version
+	GoBuildInfo     *buildinfo.BuildInfo
+	GoSymTable      *gosym.Table
+	RustAudit       *rust.Sbom
+	RustAuditErr    error
+	RustSymbols     rust.Symbols
+	PythonExtension bool
+	ModulesUsed     []string
 }
 
 // rustDeniedCrypto is the manifest-signal denylist. getConfig unions the embedded
@@ -523,19 +524,55 @@ func isRustExecutable(path string, baton *Baton) (bool, error) {
 		return false, nil
 	}
 	defer exe.Close()
+	return inspectRust(exe, baton), nil
+}
 
-	if !rust.IsRustExecutable(exe) {
-		return false, nil
+// isPyO3Module reports whether path is a Rust CPython extension module, such
+// as one built with PyO3: a shared library with no interpreter that exports a
+// PyInit_ function. It caches the module's crypto evidence like
+// isRustExecutable.
+func isPyO3Module(path string, baton *Baton) bool {
+	lib, err := elf.Open(path)
+	if err != nil {
+		return false
 	}
-	baton.RustSymbols = rust.ReadSymbols(exe)
+	defer lib.Close()
+	if lib.Type != elf.ET_DYN || hasInterpreter(lib) || !exportsPyInit(lib) {
+		return false
+	}
+	baton.PythonExtension = inspectRust(lib, baton)
+	return baton.PythonExtension
+}
+
+func hasInterpreter(f *elf.File) bool {
+	return slices.ContainsFunc(f.Progs, func(p *elf.Prog) bool { return p.Type == elf.PT_INTERP })
+}
+
+func exportsPyInit(f *elf.File) bool {
+	syms, err := f.DynamicSymbols()
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(syms, func(s elf.Symbol) bool {
+		return s.Section != elf.SHN_UNDEF && strings.HasPrefix(s.Name, "PyInit_")
+	})
+}
+
+// inspectRust reports whether f was built by rustc, and if so records its
+// symbol evidence and cargo-auditable manifest on the baton.
+func inspectRust(f *elf.File, baton *Baton) bool {
+	if !rust.IsRustExecutable(f) {
+		return false
+	}
+	baton.RustSymbols = rust.ReadSymbols(f)
 	// A Rust binary without cargo-auditable is still Rust. An absent manifest
 	// warns. A present-but-unparseable one is recorded to fail closed.
-	if sbom, err := rust.ReadAuditable(exe); err != nil {
+	if sbom, err := rust.ReadAuditable(f); err != nil {
 		baton.RustAuditErr = err
 	} else {
 		baton.RustAudit = sbom
 	}
-	return true, nil
+	return true
 }
 
 // validateRustCrypto renders a FIPS verdict for a Rust binary from positive
@@ -543,9 +580,11 @@ func isRustExecutable(path string, baton *Baton) (bool, error) {
 // when statically linked, because the binary carries its own certified crypto.
 // System OpenSSL linkage (recorded by validateExeOpenssl) is the compliant
 // dynamic case, but only when a manifest or the symbol table showed what else
-// the binary carries. Otherwise it falls back to the static rule, and then to an
-// inconclusive warning: the denylist is non-exhaustive, so an absent hit is not
-// proof of compliance.
+// the binary carries. A PyO3 module uses the crypto of the Python process that
+// loads it, so one that could be inspected and bundles no provider passes.
+// Otherwise it falls back to the static rule, and then to an inconclusive
+// warning: the denylist is non-exhaustive, so an absent hit is not proof of
+// compliance.
 func validateRustCrypto(_ context.Context, _ string, baton *Baton) *types.ValidationError {
 	// A present-but-unparseable manifest is corrupt audit evidence. Fail closed
 	// rather than fall through to the absent-manifest warning.
@@ -567,6 +606,12 @@ func validateRustCrypto(_ context.Context, _ string, baton *Baton) *types.Valida
 	inspected := baton.RustAudit != nil || baton.RustSymbols.Symtab
 	if hasSystemOpenssl && inspected {
 		return nil // system OpenSSL FIPS provider: the compliant dynamic case
+	}
+	if baton.PythonExtension {
+		if inspected {
+			return nil
+		}
+		return types.NewValidationError(types.ErrRustNoAuditable).SetWarning()
 	}
 	if baton.Static {
 		// No provider and statically linked, so it cannot use the system crypto.
@@ -664,28 +709,32 @@ func ScanBinary(ctx context.Context, topDir, innerPath string, rpmIgnores map[st
 	if err != nil {
 		return res.SetError(err)
 	}
-	if !elf {
+	if !elf && !isPyO3Module(path, baton) {
 		return res.Skipped()
 	}
 
-	goBinary, err := isGoExecutable(path, baton)
-	if err != nil {
-		return res.SetError(err)
-	}
-	rustBinary := false
-	if !goBinary {
-		if rustBinary, err = isRustExecutable(path, baton); err != nil {
+	var checks []ValidationFn
+	if baton.PythonExtension {
+		checks = validationFns["rust"]
+	} else {
+		goBinary, err := isGoExecutable(path, baton)
+		if err != nil {
 			return res.SetError(err)
 		}
-	}
-	var checks []ValidationFn
-	switch {
-	case goBinary:
-		checks = validationFns["go"]
-	case rustBinary:
-		checks = validationFns["rust"]
-	default:
-		checks = validationFns["exe"]
+		rustBinary := false
+		if !goBinary {
+			if rustBinary, err = isRustExecutable(path, baton); err != nil {
+				return res.SetError(err)
+			}
+		}
+		switch {
+		case goBinary:
+			checks = validationFns["go"]
+		case rustBinary:
+			checks = validationFns["rust"]
+		default:
+			checks = validationFns["exe"]
+		}
 	}
 
 checks:
