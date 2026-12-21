@@ -313,83 +313,16 @@ func symbolCrypto(crates []string, denied map[string]struct{}) []Candidate {
 	return found
 }
 
-// symbolCrates returns the crates a Rust symbol names: the root of the
-// outermost path of a v0 symbol, or the crate and the crates of any impl or
-// generic types in a legacy one.
+// symbolCrates returns the crates a Rust symbol names, including those of its
+// impl and generic types.
 func symbolCrates(name string) []string {
 	if rest, ok := strings.CutPrefix(name, "_R"); ok {
-		if crate, ok := v0Crate(rest); ok {
-			return []string{crate}
-		}
-		return nil
+		return v0Crates(rest)
 	}
 	if rest, ok := strings.CutPrefix(name, "_ZN"); ok {
 		return legacyCrates(rest)
 	}
 	return nil
-}
-
-// v0Crate follows the outermost path of a v0 mangled name to its crate root:
-//
-//	_R [encoding-version] { N<namespace> | I | (M|X) [s<base62>_] } C [s<base62>_] <len>[_]<crate>
-func v0Crate(s string) (string, bool) {
-	s = strings.TrimLeft(s, "0123456789")
-	for s != "" {
-		var ok bool
-		switch s[0] {
-		case 'N':
-			if len(s) < 2 || !isLetter(s[1]) {
-				return "", false
-			}
-			s = s[2:]
-		case 'I':
-			s = s[1:]
-		case 'M', 'X':
-			if s, ok = skipDisambiguator(s[1:]); !ok {
-				return "", false
-			}
-		case 'C':
-			if s, ok = skipDisambiguator(s[1:]); !ok {
-				return "", false
-			}
-			return v0Identifier(s)
-		default:
-			return "", false
-		}
-	}
-	return "", false
-}
-
-// skipDisambiguator drops a leading v0 disambiguator, s<base62>_.
-func skipDisambiguator(s string) (string, bool) {
-	rest, ok := strings.CutPrefix(s, "s")
-	if !ok {
-		return s, true
-	}
-	i := strings.IndexByte(rest, '_')
-	if i < 0 || strings.Trim(rest[:i], base62Chars) != "" {
-		return "", false
-	}
-	return rest[i+1:], true
-}
-
-// v0Identifier decodes <len>[_]<bytes>. The _ separator is present exactly
-// when the bytes start with a digit or an underscore.
-func v0Identifier(s string) (string, bool) {
-	n, rest, ok := splitLength(s)
-	if !ok {
-		return "", false
-	}
-	if r, sep := strings.CutPrefix(rest, "_"); sep {
-		if r == "" || (r[0] != '_' && !isDigit(r[0])) {
-			return "", false
-		}
-		rest = r
-	}
-	if n > len(rest) || !isIdent(rest[:n]) {
-		return "", false
-	}
-	return rest[:n], true
 }
 
 // legacyCrates returns the crates a legacy Rust symbol names,

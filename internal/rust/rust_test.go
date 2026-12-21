@@ -6,6 +6,7 @@ import (
 	"debug/elf"
 	"encoding/json"
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -97,7 +98,7 @@ func TestSymbolCrates(t *testing.T) {
 	}{
 		{"v0 nested path", "_RNvNtCsbVdNgxlGHHt_4sha26sha25611compress256", []string{"sha2"}},
 		{"v0 static with a vendor suffix", "_RNvNtNtNtCsbVdNgxlGHHt_4sha26sha2563x8611shani_cpuid7STORAGE.0", []string{"sha2"}},
-		{"v0 generic instantiation", "_RINvCsct14jbNhUjP_6subtle9black_boxhECshaAvr8uZyoa_11vllm_server", []string{"subtle"}},
+		{"v0 generic instantiation", "_RINvCsct14jbNhUjP_6subtle9black_boxhECshaAvr8uZyoa_11vllm_server", []string{"subtle", "vllm_server"}},
 		{"v0 trait impl with a disambiguator", "_RNvXs0_NtCsfXjzTZ1Bo9U_8arrayvec6errorsNtB5_13CapacityError3fmt", []string{"arrayvec"}},
 		{"v0 inherent impl", "_RNvMCsgprQLhwv33n_6blake3NtB2_4Hash6to_hex", []string{"blake3"}},
 		{"v0 encoding version", "_R0NvCs1234_4sha26digest", []string{"sha2"}},
@@ -108,7 +109,21 @@ func TestSymbolCrates(t *testing.T) {
 		{"v0 namespace must be a letter", "_RN1C4sha2", nil},
 		{"v0 crate disambiguator must be base-62", "_RCs!@#_4sha2", nil},
 		{"v0 impl disambiguator must be base-62", "_RMs-x_C4sha2", nil},
-		{"v0 trait definition path is not followed", "_RNvYNtCs1_4sha26Sha2563foo", nil},
+		{"v0 trait definition names the type and trait crates", "_RNvYNtCs1_4sha26Sha256NtCs2_6digest6Digest6digest", []string{"sha2", "digest"}},
+		{"v0 generic type argument", "_RINvNtCs1_4core3ptr9drop_glueINtNtCs2_16chacha20poly13056cipher6CipherNtCs3_8chacha204CoreEECs4_3bin", []string{"core", "chacha20poly1305", "chacha20", "bin"}},
+		{"v0 trait impl names the impl, type and trait crates", "_RNvXs_Cs1_3binNtCs2_3aes3AesNtCs3_6cipher3Key3new", []string{"bin", "aes", "cipher"}},
+		{"v0 reference, slice, array and tuple types", "_RINvC1a1fRL_NtC1b1TQSNtC1c1TANtC1d1Tj20_TNtC1e1ThEE", []string{"a", "b", "c", "d", "e"}},
+		{"v0 function pointer type", "_RINvC1a1fFG_UKCNtC1b1TENtC1c1TE", []string{"a", "b", "c"}},
+		{"v0 function pointer with a named ABI", "_RINvC1a1fFK6systemNtC1b1TEuE", []string{"a", "b"}},
+		{"v0 trait object with an associated type", "_RINvC1a1fDG_NtC1b1Tp4ItemNtC1c1TEL_E", []string{"a", "b", "c"}},
+		{"v0 const arguments", "_RINvC1a1fKln2a_KpKRe616263_KVNtC1b1TTj1_EKVNtC1c1TS1xj1_EKVNtC1d1TUNtC1e1TE", []string{"a", "b", "c", "d", "e"}},
+		{"v0 pattern type", "_RINvC1a1fWmORm1_mff_NENtC1b1TE", []string{"a", "b"}},
+		{"v0 backref before another argument", "_RINvC1a1fB2_NtC1b1TE", []string{"a", "b"}},
+		{"v0 unnamed closure", "_RNCNvC1a4main0C1b", []string{"a", "b"}},
+		{"v0 nested unnamed closures", "_RINvC1a1fNCNCNvC1b4main00NtC1c1TE", []string{"a", "b", "c"}},
+		{"v0 punycode item name", "_RINvC1a1fNtC1b8u4abcdTE", []string{"a", "b"}},
+		{"v0 crates before a syntax error are kept", "_RINvC1a1fNtC1b1T!", []string{"a", "b"}},
+		{"v0 nesting past the depth limit", "_RINvC1a1f" + strings.Repeat("S", 1<<20) + "NtC1b1TE", []string{"a"}},
 		{"v0 leading backref is not followed", "_RNvB2_3foo", nil},
 		{"v0 truncated after the namespace tag", "_RN", nil},
 		{"v0 length past the end", "_RNvCs1_9sha2", nil},

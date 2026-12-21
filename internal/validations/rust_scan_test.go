@@ -15,7 +15,7 @@ import (
 var rustFixtureDenylist = []string{
 	"ring", "aws-lc-rs", "aws-lc-sys", "aws-lc-fips-sys",
 	"boring", "boring-sys", "openssl-src",
-	"sha1", "sha2", "sha3", "md-5", "hmac", "aes", "aes-gcm",
+	"sha1", "sha2", "sha3", "keccak", "md-5", "hmac", "aes", "aes-gcm",
 	"chacha20poly1305", "ctr", "cbc", "rsa", "ecdsa",
 	"ed25519-dalek", "curve25519-dalek", "x25519-dalek", "p256", "p384",
 }
@@ -127,6 +127,20 @@ func TestScanRealRustBinary(t *testing.T) {
 			wantIs:       types.ErrRustBundledCrypto,
 			wantContains: []string{"aes", "hmac", "sha2"},
 			note:         "the same crates named by legacy symbols, including impl paths",
+		},
+		{
+			name:         "chacha20poly1305-noaudit",
+			wantLevel:    types.Error,
+			wantIs:       types.ErrRustBundledCrypto,
+			wantContains: []string{"chacha20poly1305"},
+			note:         "a denied crate named only by the type arguments of v0 symbols",
+		},
+		{
+			name:         "sha3-noaudit",
+			wantLevel:    types.Error,
+			wantIs:       types.ErrRustBundledCrypto,
+			wantContains: []string{"keccak"},
+			note:         "sha3 itself is fully inlined; its keccak permutation is not",
 		},
 		{
 			name:         "openssl-sha2-exports-stripped",
