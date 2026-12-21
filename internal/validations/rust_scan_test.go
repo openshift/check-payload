@@ -15,7 +15,7 @@ import (
 var rustFixtureDenylist = []string{
 	"ring", "aws-lc-rs", "aws-lc-sys", "aws-lc-fips-sys",
 	"boring", "boring-sys", "openssl-src",
-	"sha1", "sha2", "sha3", "md-5", "hmac", "aes", "aes-gcm",
+	"sha1", "sha2", "sha3", "keccak", "md-5", "hmac", "aes", "aes-gcm",
 	"chacha20poly1305", "ctr", "cbc", "rsa", "ecdsa",
 	"ed25519-dalek", "curve25519-dalek", "x25519-dalek", "p256", "p384",
 }
@@ -88,6 +88,66 @@ func TestScanRealRustBinary(t *testing.T) {
 			// candidate, so it warns rather than fails. This is the detection limit.
 			// Real assurance needs a cargo-auditable build that survives stripping.
 			note: "stripped bundled-crypto binary with no manifest is only a warning",
+		},
+		{
+			name:         "rustcrypto-noaudit",
+			wantLevel:    types.Error,
+			wantIs:       types.ErrRustBundledCrypto,
+			wantContains: []string{"sha2"},
+			note:         "pure-Rust primitive named by Rust symbols when there is no manifest",
+		},
+		{
+			name:         "openssl-sha2-noaudit",
+			wantLevel:    types.Error,
+			wantIs:       types.ErrRustBundledCrypto,
+			wantContains: []string{"sha2"},
+			note:         "system openssl linkage does not excuse a denied crate named by Rust symbols",
+		},
+		{
+			name:        "openssl-noaudit",
+			wantSuccess: true,
+			note:        "system openssl, and the Rust symbols name no denied crate",
+		},
+		{
+			name:      "openssl-stripped",
+			wantLevel: types.Warning,
+			wantIs:    types.ErrRustNoAuditable,
+			note:      "system openssl with no manifest and no symbols to inspect is inconclusive",
+		},
+		{
+			name:         "rustcrypto-traits-noaudit",
+			wantLevel:    types.Error,
+			wantIs:       types.ErrRustBundledCrypto,
+			wantContains: []string{"aes", "hmac", "sha2"},
+			note:         "trait-heavy RustCrypto crates named by v0 symbols; aes-gcm itself is fully inlined",
+		},
+		{
+			name:         "legacy-rustcrypto-noaudit",
+			wantLevel:    types.Error,
+			wantIs:       types.ErrRustBundledCrypto,
+			wantContains: []string{"aes", "hmac", "sha2"},
+			note:         "the same crates named by legacy symbols, including impl paths",
+		},
+		{
+			name:         "chacha20poly1305-noaudit",
+			wantLevel:    types.Error,
+			wantIs:       types.ErrRustBundledCrypto,
+			wantContains: []string{"chacha20poly1305"},
+			note:         "a denied crate named only by the type arguments of v0 symbols",
+		},
+		{
+			name:         "sha3-noaudit",
+			wantLevel:    types.Error,
+			wantIs:       types.ErrRustBundledCrypto,
+			wantContains: []string{"keccak"},
+			note:         "sha3 itself is fully inlined; its keccak permutation is not",
+		},
+		{
+			name:         "openssl-sha2-exports-stripped",
+			wantLevel:    types.Error,
+			wantIs:       types.ErrRustBundledCrypto,
+			wantContains: []string{"sha2"},
+			note:         "a denied crate in the exports of a stripped binary still fails",
 		},
 	}
 
