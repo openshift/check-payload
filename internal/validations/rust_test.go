@@ -164,6 +164,68 @@ func TestValidateRustCryptoVerdict(t *testing.T) {
 			wantNil: true,
 		},
 		{
+			name:    "dynamic binary linking system openssl with Rust symbols and no denied crate is compliant",
+			baton:   &Baton{RustSymbols: rust.Symbols{Crates: []string{"core", "serde", "std"}, Symtab: true}, ModulesUsed: []string{moduleOpenssl}},
+			wantNil: true,
+		},
+		{
+			name:      "system openssl does not excuse a denied crate named by Rust symbols",
+			baton:     &Baton{RustSymbols: rust.Symbols{Crates: []string{"sha2", "std"}, Symtab: true}, ModulesUsed: []string{moduleOpenssl}},
+			wantLevel: types.Error,
+			wantIs:    types.ErrRustBundledCrypto,
+		},
+		{
+			name:      "system openssl with neither a manifest nor Rust symbols is inconclusive",
+			baton:     &Baton{ModulesUsed: []string{moduleOpenssl}},
+			wantLevel: types.Warning,
+			wantIs:    types.ErrRustNoAuditable,
+		},
+		{
+			name:      "system openssl does not excuse a denied crate named only by exports",
+			baton:     &Baton{RustSymbols: rust.Symbols{Crates: []string{"sha2"}}, ModulesUsed: []string{moduleOpenssl}},
+			wantLevel: types.Error,
+			wantIs:    types.ErrRustBundledCrypto,
+		},
+		{
+			name:      "system openssl with Rust crates only in the exports is inconclusive",
+			baton:     &Baton{RustSymbols: rust.Symbols{Crates: []string{"plugin", "std"}}, ModulesUsed: []string{moduleOpenssl}},
+			wantLevel: types.Warning,
+			wantIs:    types.ErrRustNoAuditable,
+		},
+		{
+			name:    "a clean manifest is authoritative over symbol crates",
+			baton:   &Baton{RustAudit: cleanManifest, RustSymbols: rust.Symbols{Crates: []string{"sha2"}}, ModulesUsed: []string{moduleOpenssl}},
+			wantNil: true,
+		},
+		{
+			name:    "PyO3 module whose symbols name no denied crate passes without openssl",
+			baton:   &Baton{PythonExtension: true, RustSymbols: rust.Symbols{Crates: []string{"pyo3", "std"}, Symtab: true}},
+			wantNil: true,
+		},
+		{
+			name:    "PyO3 module with a clean manifest passes without openssl",
+			baton:   &Baton{PythonExtension: true, RustAudit: cleanManifest},
+			wantNil: true,
+		},
+		{
+			name:      "PyO3 module bundling a denied crate fails",
+			baton:     &Baton{PythonExtension: true, RustSymbols: rust.Symbols{Crates: []string{"pyo3", "sha2"}}},
+			wantLevel: types.Error,
+			wantIs:    types.ErrRustBundledCrypto,
+		},
+		{
+			name:      "PyO3 module with nothing to inspect is inconclusive",
+			baton:     &Baton{PythonExtension: true},
+			wantLevel: types.Warning,
+			wantIs:    types.ErrRustNoAuditable,
+		},
+		{
+			name:      "PyO3 module linking openssl with nothing to inspect is inconclusive",
+			baton:     &Baton{PythonExtension: true, ModulesUsed: []string{moduleOpenssl}},
+			wantLevel: types.Warning,
+			wantIs:    types.ErrRustNoAuditable,
+		},
+		{
 			name:      "dynamic clean binary with a manifest is indeterminate, not a pass",
 			baton:     &Baton{RustAudit: cleanManifest},
 			wantLevel: types.Warning,

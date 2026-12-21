@@ -29,7 +29,7 @@ rust_denied_crypto = [
   "ring", "aws-lc-rs", "aws-lc-sys", "aws-lc-fips-sys",
   "boring", "boring-sys", "openssl-src",
   # RustCrypto primitives
-  "sha1", "sha2", "sha3", "md-5", "hmac", "aes", "aes-gcm",
+  "sha1", "sha2", "sha3", "keccak", "md-5", "hmac", "aes", "aes-gcm",
   "chacha20poly1305", "ctr", "cbc", "rsa", "ecdsa",
   "ed25519-dalek", "curve25519-dalek", "x25519-dalek", "p256", "p384",
 ]

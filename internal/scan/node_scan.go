@@ -47,9 +47,7 @@ func rpmRootScan(ctx context.Context, cfg *types.Config, root string) *types.Sca
 				// some files are stripped from an rhcos image
 				continue
 			}
-			if m := fileInfo.Mode(); !m.IsRegular() || m.Perm()&0o111 == 0 {
-				// Skip all non-regular files (directories, symlinks),
-				// and regular files that has no x bit set.
+			if !scannable(innerPath, fileInfo.Mode()) {
 				continue
 			}
 			klog.V(1).InfoS("scanning path", "path", innerPath)
