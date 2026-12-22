@@ -380,6 +380,7 @@ func walkDirScan(ctx context.Context, cfg *types.Config, tag *v1.TagReference, c
 	results := types.NewScanResults()
 	for _, phase := range []imagePhase{
 		validateOSPhase,
+		validateCryptoProfilePhase,
 		scanBinariesPhase,
 		validateModuleArtifactsPhase,
 	} {
@@ -396,6 +397,22 @@ func validateOSPhase(_ context.Context, cfg *types.Config, tag *v1.TagReference,
 	}
 	osInfo := validations.ValidateOS(cfg, mountPath)
 	results.Append(types.NewScanResult().SetOS(osInfo).SetComponent(component).SetTag(tag))
+}
+
+func validateCryptoProfilePhase(_ context.Context, cfg *types.Config, tag *v1.TagReference, component *types.OpenshiftComponent, mountPath string, results *types.ScanResults) {
+	if !cfg.UseCryptoProfileValidation() {
+		return
+	}
+	res := types.NewScanResult().SetComponent(component).SetTag(tag).SetPath(validations.CryptoPolicyConfigPath)
+	ve := validations.ValidateCryptoProfile(cfg, mountPath)
+	if ve == nil {
+		results.Append(res.Success())
+		return
+	}
+	if cfg.ShouldIgnoreOSValidation(tag, component, ve.Error) {
+		return
+	}
+	results.Append(res.SetValidationError(ve))
 }
 
 func scanBinariesPhase(ctx context.Context, cfg *types.Config, tag *v1.TagReference, component *types.OpenshiftComponent, mountPath string, results *types.ScanResults) {

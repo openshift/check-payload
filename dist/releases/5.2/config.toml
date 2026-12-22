@@ -3,6 +3,22 @@ certified_distributions = [
 ]
 
 
+# Crypto-policy profile requirements, enabled starting with OpenShift 5.2.
+# RHEL 9 images must carry the DEFAULT:PQ subpolicy so boundary TLS can
+# negotiate post-quant hybrid key exchange; RHEL 10 ships PQC in DEFAULT
+# itself. Images on RHEL majors without an entry are not checked.
+#
+# Set warning = true on an entry to report mismatches as warnings instead
+# of failures, e.g. while a release is being brought into compliance:
+#
+#   crypto_profile_requirements = [
+#     { rhel_major = 9, profile = "DEFAULT:PQ", warning = true },
+#   ]
+crypto_profile_requirements = [
+  { rhel_major = 9, profile = "DEFAULT:PQ" },
+  { rhel_major = 10, profile = "DEFAULT" },
+]
+
 [[payload.ose-network-interface-bond-cni-container.ignore]]
 error = "ErrLibcryptoSoMissing"
 files = ["/bondcni/bond", "/bondcni/rhel9/bond"]
