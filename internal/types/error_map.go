@@ -4,6 +4,8 @@ package types
 
 var KnownErrors = map[string]error {
 	"ErrCertifiedDistributionsEmpty": ErrCertifiedDistributionsEmpty,
+	"ErrCryptoPolicyFileMissing": ErrCryptoPolicyFileMissing,
+	"ErrCryptoProfileInvalid": ErrCryptoProfileInvalid,
 	"ErrDistributionFileMissing": ErrDistributionFileMissing,
 	"ErrFipsArtifactMissing": ErrFipsArtifactMissing,
 	"ErrFipsArtifactVersionHigh": ErrFipsArtifactVersionHigh,

@@ -30,4 +30,6 @@ var (
 	ErrRustNoAuditable             = errors.New("rust binary lacks a cargo-auditable manifest; bundled crypto cannot be ruled out (build with cargo-auditable)")
 	ErrRustNoProvider              = errors.New("rust binary has a cargo-auditable manifest but no FIPS crypto provider could be identified; the denylist is non-exhaustive so this is inconclusive, not a pass")
 	ErrRustInvalidAuditable        = errors.New("rust binary has an unparseable cargo-auditable manifest")
+	ErrCryptoPolicyFileMissing     = errors.New("could not find crypto-policies config file")
+	ErrCryptoProfileInvalid        = errors.New("crypto-policy profile does not match the required profile")
 )

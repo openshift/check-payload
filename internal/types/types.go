@@ -70,6 +70,8 @@ type ConfigFile struct {
 
 	FIPSCertifiedModules []FipsModule `json:"fips_certified_modules" toml:"fips_certified_modules"`
 
+	CryptoProfileRequirements []CryptoProfileRequirement `json:"crypto_profile_requirements" toml:"crypto_profile_requirements"`
+
 	PayloadIgnores map[string]IgnoreLists `toml:"payload"`
 	TagIgnores     map[string]IgnoreLists `toml:"tag"`
 	RPMIgnores     map[string]IgnoreLists `toml:"rpm"`
@@ -181,4 +183,13 @@ func (ve *ValidationError) IsError() bool {
 
 func (ve *ValidationError) IsWarning() bool {
 	return ve.Level == Warning
+}
+
+// CryptoProfileRequirement is the crypto-policy profile expected of images
+// built on a given RHEL major version. Warning downgrades a mismatch to a
+// warning instead of a failure.
+type CryptoProfileRequirement struct {
+	RhelMajor int    `json:"rhel_major" toml:"rhel_major"`
+	Profile   string `json:"profile" toml:"profile"`
+	Warning   bool   `json:"warning" toml:"warning"`
 }

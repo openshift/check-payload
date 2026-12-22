@@ -147,6 +147,14 @@ func (c *Config) GetFIPSCertifiedModules() []FipsModule {
 	return c.FIPSCertifiedModules
 }
 
+func (c *Config) GetCryptoProfileRequirements() []CryptoProfileRequirement {
+	return c.CryptoProfileRequirements
+}
+
+func (c *Config) UseCryptoProfileValidation() bool {
+	return len(c.CryptoProfileRequirements) > 0
+}
+
 func (c *Config) UseFIPSModuleValidation() bool {
 	return len(c.GetFIPSCertifiedModules()) > 0
 }

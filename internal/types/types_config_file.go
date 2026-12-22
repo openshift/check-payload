@@ -19,6 +19,11 @@ func (c *ConfigFile) Validate() (err, warn error) {
 	validateOverlaps("filter_", &warn, c.FilterFiles, c.FilterDirs)
 
 	validateFIPSCertifiedModules(&err, c.FIPSCertifiedModules)
+	for i, r := range c.CryptoProfileRequirements {
+		if r.RhelMajor <= 0 || r.Profile == "" {
+			multierr.AppendInto(&err, fmt.Errorf("crypto_profile_requirements[%d] requires rhel_major and profile", i))
+		}
+	}
 
 	validateIgnoreLists("payload", &err, &warn, c.PayloadIgnores)
 	validateIgnoreLists("tag", &err, &warn, c.TagIgnores)
@@ -173,6 +178,8 @@ func (c *ConfigFile) Add(add *ConfigFile) error {
 
 	c.FIPSCertifiedModules = mergeFIPSModules(c.FIPSCertifiedModules, add.FIPSCertifiedModules)
 
+	c.CryptoProfileRequirements = mergeCryptoProfileRequirements(c.CryptoProfileRequirements, add.CryptoProfileRequirements)
+
 	c.PayloadIgnores = mergeLists("payload", &err, c.PayloadIgnores, add.PayloadIgnores)
 	c.TagIgnores = mergeLists("tag", &err, c.TagIgnores, add.TagIgnores)
 	c.RPMIgnores = mergeLists("rpm", &err, c.RPMIgnores, add.RPMIgnores)
@@ -198,6 +205,28 @@ func mergeFIPSModules(main, add []FipsModule) []FipsModule {
 		if !seen[fipsModuleKey(m)] {
 			main = append(main, m)
 			seen[fipsModuleKey(m)] = true
+		}
+	}
+	return main
+}
+
+// mergeCryptoProfileRequirements merges add into main keyed on rhel_major.
+// A versioned config overrides a main-config entry for the same major.
+func mergeCryptoProfileRequirements(main, add []CryptoProfileRequirement) []CryptoProfileRequirement {
+	if len(add) == 0 {
+		return main
+	}
+	for _, a := range add {
+		replaced := false
+		for i := range main {
+			if main[i].RhelMajor == a.RhelMajor {
+				main[i] = a
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			main = append(main, a)
 		}
 	}
 	return main
