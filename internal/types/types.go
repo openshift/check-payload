@@ -184,6 +184,7 @@ func (ve *ValidationError) IsError() bool {
 func (ve *ValidationError) IsWarning() bool {
 	return ve.Level == Warning
 }
+
 // CryptoProfileRequirement is the crypto-policy profile expected of images
 // built on a given RHEL major version. Warning downgrades a mismatch to a
 // warning instead of a failure.

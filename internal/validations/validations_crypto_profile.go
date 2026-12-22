@@ -15,48 +15,49 @@ import (
 // the active profile (e.g. "DEFAULT:PQ").
 const CryptoPolicyConfigPath = "/etc/crypto-policies/config"
 
-// releaseFilePath is shared with ValidateOS.
+// rhelReleaseRE extracts the RHEL major version from the release file.
 var rhelReleaseRE = regexp.MustCompile(`^Red Hat Enterprise Linux release (\d+)\.`)
 
 // ValidateCryptoProfile confirms that the image's crypto-policy profile
 // matches the requirement configured for its RHEL major version (e.g.
-// DEFAULT:PQ on RHEL 9, DEFAULT on RHEL 10). Images on majors without a
-// configured requirement, and non-RHEL images, are not checked here; the
+// DEFAULT:PQ on RHEL 9, DEFAULT on RHEL 10). The second return value reports
+// whether a requirement applied: non-RHEL images and majors without a
+// configured entry are skipped (checked=false) and produce no result; the
 // OS phase reports distribution problems of its own.
-func ValidateCryptoProfile(cfg *types.Config, mountPath string) *types.ValidationError {
+func ValidateCryptoProfile(cfg *types.Config, mountPath string) (*types.ValidationError, bool) {
 	releasePath, err := GetTargetPath(mountPath)
 	if err != nil {
-		return nil // release file problems are reported by the OS phase
+		return nil, false // release file problems are reported by the OS phase
 	}
 	release, err := os.ReadFile(releasePath)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	m := rhelReleaseRE.FindSubmatch(release)
 	if m == nil {
-		return nil // not RHEL; the OS phase reports uncertified distributions
+		return nil, false // not RHEL; the OS phase reports uncertified distributions
 	}
 	major, err := strconv.Atoi(string(m[1]))
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	req := findCryptoProfileRequirement(cfg.GetCryptoProfileRequirements(), major)
 	if req == nil {
-		return nil
+		return nil, false
 	}
 
 	profile, err := readCryptoPolicyProfile(mountPath)
 	if err != nil {
-		return types.NewValidationError(fmt.Errorf("%w: %v", types.ErrCryptoPolicyFileMissing, CryptoPolicyConfigPath)).SetWarning()
+		return types.NewValidationError(fmt.Errorf("%w: %v", types.ErrCryptoPolicyFileMissing, CryptoPolicyConfigPath)).SetWarning(), true
 	}
 	if profile != req.Profile {
 		ve := types.NewValidationError(fmt.Errorf("%w: profile %q found, %q required on RHEL %d", types.ErrCryptoProfileInvalid, profile, req.Profile, major))
 		if req.Warning {
 			ve.SetWarning()
 		}
-		return ve
+		return ve, true
 	}
-	return nil
+	return nil, true
 }
 
 func findCryptoProfileRequirement(requirements []types.CryptoProfileRequirement, major int) *types.CryptoProfileRequirement {

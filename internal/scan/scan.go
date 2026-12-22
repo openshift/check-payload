@@ -404,7 +404,11 @@ func validateCryptoProfilePhase(_ context.Context, cfg *types.Config, tag *v1.Ta
 		return
 	}
 	res := types.NewScanResult().SetComponent(component).SetTag(tag).SetPath(validations.CryptoPolicyConfigPath)
-	ve := validations.ValidateCryptoProfile(cfg, mountPath)
+	ve, checked := validations.ValidateCryptoProfile(cfg, mountPath)
+	if !checked {
+		// No requirement applied to this image; don't report a row.
+		return
+	}
 	if ve == nil {
 		results.Append(res.Success())
 		return

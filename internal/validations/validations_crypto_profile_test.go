@@ -41,6 +41,7 @@ func TestValidateCryptoProfile(t *testing.T) {
 		policy      string
 		wantErr     error
 		wantWarning bool
+		skipped     bool
 	}{
 		{
 			name:    "rhel9 with DEFAULT:PQ passes",
@@ -82,11 +83,13 @@ func TestValidateCryptoProfile(t *testing.T) {
 			name:    "rhel8 has no requirement and is skipped",
 			release: "Red Hat Enterprise Linux release 8.10 (Ootpa)",
 			policy:  "DEFAULT",
+			skipped: true,
 		},
 		{
 			name:    "non-rhel is skipped",
 			release: "Fedora release 42 (Adams)",
 			policy:  "DEFAULT",
+			skipped: true,
 		},
 		{
 			name:    "trailing newline and comments in policy file",
@@ -107,8 +110,17 @@ func TestValidateCryptoProfile(t *testing.T) {
 			if tc.requirement != nil {
 				requirements = []types.CryptoProfileRequirement{*tc.requirement}
 			}
-			ve := ValidateCryptoProfile(cfgWith(requirements), root)
+			ve, checked := ValidateCryptoProfile(cfgWith(requirements), root)
 
+			if tc.skipped {
+				if ve != nil || checked {
+					t.Fatalf("expected skip, got ve=%v checked=%v", ve, checked)
+				}
+				return
+			}
+			if !checked {
+				t.Fatal("expected the check to apply, got skipped")
+			}
 			if tc.wantErr == nil {
 				if ve != nil {
 					t.Fatalf("expected no error, got %v", ve.GetError())
